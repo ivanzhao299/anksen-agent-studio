@@ -1,4 +1,4 @@
-import { pageAccess } from "./session-navigation.mjs";
+import { hasSessionCapability, pageAccess } from "./session-navigation.mjs";
 import { renderAccessAdministration } from "./access-administration-page.mjs";
 import { compactPageHeading, surfaceStyles, surfaceEnhancements } from "./surface-system.mjs";
 import { renderMediaWorkbench } from "./media-workbench.mjs";
@@ -61,6 +61,7 @@ function navIcon(id) {
 
 function nav(activeId, auth = {}, activeProjectId = "") {
   const visibleRoutes = new Set(visibleConsoleRouteIds(auth).filter(id => pageAccess(auth, id)));
+  if (hasSessionCapability(auth, "video.read") && !hasSessionCapability(auth, "autopilot.plan")) visibleRoutes.delete("capabilityApps");
   const primaryIds = ["cockpit", "work", "strategy", "hr", "finance", "growthSales", "manufacturing", "smartPark", "video", "graphicDesign", "cad"];
   const renderLinks = (ids) => ids.map((id) => consoleWebRoutes.find((route) => route.id === id)).filter((route) => route && visibleRoutes.has(route.id)).map((route) => {
     const active = route.id === activeId ? "active" : "";

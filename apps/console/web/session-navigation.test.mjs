@@ -47,12 +47,12 @@ test('actual Console HTTP login, password rotation, page scope and Agent history
  assert.equal((await call('/login')).headers.get('location'),'/media?project=jinhu-smart-park');
  for(const path of ['/media?project=anksen-agent-studio','/?project=anksen-agent-studio','/projects?project=anksen-agent-studio','/actions?project=jinhu-smart-park','/cockpit?project=jinhu-smart-park','/api/actions/latest','/api/actions/foreign-run','/api/action-log/latest','/api/governed-runs','/api/runtime/identity-usage']) assert.equal((await call(path)).status,403,path);
  assert.equal((await call('/api/actions/foreign-run/cancel',{})).status,403);
- response=await call('/media?project=jinhu-smart-park');assert.equal(response.status,200);const html=await response.text();assert.match(html,/影音工作台/);assert.doesNotMatch(html,/id="action-(?:project|log|run)/);
+ response=await call('/media?project=jinhu-smart-park');assert.equal(response.status,200);const html=await response.text();assert.match(html,/影音工作台/);assert.doesNotMatch(html,/href="\/capability-apps(?:[?"])/);assert.doesNotMatch(html,/id="action-(?:project|log|run)/);
  assert.equal((await call('/api/media-workbench/projects/jinhu-smart-park/state')).status,200);
  assert.equal((await call('/api/media-workbench/projects/anksen-agent-studio/state')).status,403);
  response=await call('/api/access/login',{username:'xuwanxi',password:'localmedia888'});assert.equal((await response.json()).next,'/media?project=jinhu-smart-park');
  const ordinaryCookie=cookie;
- response=await call('/api/access/login',{username:'fixtureadmin',password:'fixture-owner-pass'});assert.equal((await response.json()).next,'/');assert.equal((await call('/')).status,200);
+ response=await call('/api/access/login',{username:'fixtureadmin',password:'fixture-owner-pass'});assert.equal((await response.json()).next,'/');response=await call('/');assert.equal(response.status,200);assert.match(await response.text(),/href="\/capability-apps(?:[?"])/);
  // Revocation is resolved from current membership data on each request.
  const memberships=JSON.parse(await readFile(join(root,'access-memberships.json'),'utf8'));memberships.memberships[0].project_allowlist=[];await writeFile(join(root,'access-memberships.json'),JSON.stringify(memberships));cookie=ordinaryCookie;assert.equal((await call('/media?project=jinhu-smart-park')).status,403);
  memberships.memberships[0].project_allowlist=['jinhu-smart-park'];await writeFile(join(root,'access-memberships.json'),JSON.stringify(memberships));

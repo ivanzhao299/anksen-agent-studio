@@ -45,6 +45,41 @@ export function renderMediaWorkbench(projects = []) {
   .mw-dub-voice-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-block:8px}
   .mw-dub-voice-row span{overflow-wrap:anywhere}
   .mw-dub-voice-row small{display:block}
+  .mw .mw-dub-desktop{display:none}
+  html[data-theme] .mw :is(.mw-dub-voice-panel,.mw-dub-param-panel,.mw-dub-parameter-fields){display:contents}
+  @media(min-width:1024px){
+    .mw .mw-dub-desktop{display:revert}
+    html[data-theme] .mw .mw-dub-mobile,
+    html[data-theme] .mw :is(#mw-dub-voice-picker,#mw-dub-parameters)>summary{display:none}
+    .mw .mw-dub-area{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:16px}
+    html[data-theme] .mw .mw-dub-settings{display:contents}
+    html[data-theme] .mw :is(.mw-dub-voice-panel,.mw-dub-param-panel){display:grid;margin:0}
+    html[data-theme] .mw .mw-dub-voice-panel>.ui-field{margin:0}
+    .mw .mw-dub-voice-panel{grid-area:1/2/span 2/3}
+    .mw .mw-dub-param-panel{grid-area:2/1/3/2}
+    html[data-theme] .mw .mw-dub-settings #mw-dub-voice-picker{
+      padding:0;border:0;background:transparent;margin:0;box-shadow:none;
+    }
+    .mw .mw-dub-catalog-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-block-end:12px}
+    html[data-theme] .mw .mw-dub-catalog-heading h2{margin:0}
+    html[data-theme] .mw .mw-dub-chosen{color:var(--theme-accent);overflow-wrap:anywhere}
+    .mw #mw-dub-categories{display:flex;flex-wrap:wrap;gap:6px;margin-block-end:12px}
+    html[data-theme] .mw #mw-dub-categories button{min-height:36px;padding:5px 10px;font-size:13px}
+    .mw #mw-dub-categories [aria-pressed="true"]{font-weight:700}
+    .mw .mw-dub-size{margin-inline-start:5px;font-variant-numeric:tabular-nums}
+    .mw .mw-dub-voice-list{max-height:19rem;overscroll-behavior:contain;scrollbar-gutter:stable}
+    .mw .mw-dub-voice-row{border-block-end:1px solid var(--theme-border);padding-inline:10px;min-height:58px}
+    .mw .mw-dub-voice-row:has([data-dub-use][aria-pressed="true"]){border-inline-start:3px solid var(--theme-accent);padding-inline-start:7px}
+    .mw .mw-dub-voice-row>span{flex:1 1 9rem;min-width:0}
+    .mw .mw-dub-voice-row strong{color:var(--theme-text);font-size:15px}
+    .mw .mw-dub-voice-row small{margin-block-start:3px}
+    html[data-theme] .mw .mw-dub-voice-actions button{min-height:34px;padding:4px 10px;font-size:13px}
+    .mw .mw-dub-voice-actions [data-dub-use][aria-pressed="true"]{font-weight:700}
+    html[data-theme] .mw #mw-dub-parameters{padding:0;border:0;background:transparent;box-shadow:none}
+    html[data-theme] .mw .mw-dub-parameter-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    html[data-theme] .mw #mw-dub-parameters label{margin:0}
+    .mw #mw-dub-style-field{grid-column:1/-1}
+  }
   .mw .mw-dub-result{margin-block-start:24px}
   .mw-library-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,256px),1fr));gap:12px}
   html[data-theme] .mw .mw-library-grid>.mw-result{margin:0}
@@ -77,7 +112,7 @@ export function renderMediaWorkbench(projects = []) {
     : `<label class="ui-project-field">所属项目<select id="mw-project">${projects.map(p=>`<option value="${escape(p)}">${escape(p==='jinhu-smart-park'?'金湖智慧园区':p)}</option>`).join('')}</select></label>`}<span class="mw-status ui-status" id="mw-device">正在连接设备…</span></div><div id="mw-message" class="ui-note" role="status" aria-live="polite"></div><div class="mw-tabs ui-tabs"><button type="button" class="active" data-mw-tab="dub">自动配音</button><button type="button" data-mw-tab="voice">声音克隆</button><button type="button" data-mw-tab="video">视频生成</button><button type="button" data-mw-tab="transcribe">转写与字幕</button><button type="button" data-mw-tab="music">配乐生成</button><button type="button" data-mw-tab="library">音色与作品</button></div>
 <div data-mw-page="dub">
   <form id="mw-dub-form">
-    <div class="mw-work-area">
+    <div class="mw-work-area mw-dub-area">
       <section class="ui-section mw-stack mw-dub-script" aria-label="配音文案">
         <h2><label for="mw-dub-text">配音文案</label></h2>
         <div class="ui-field">
@@ -86,56 +121,70 @@ export function renderMediaWorkbench(projects = []) {
         </div>
       </section>
       <section class="ui-section mw-stack mw-dub-settings" aria-label="配音设置">
-        <h2>配音设置</h2>
-        <div class="ui-field">
-          <span>音色</span>
-          <input type="hidden" id="mw-dub-voice">
-          <details id="mw-dub-voice-picker">
-            <summary id="mw-dub-voices">选择音色</summary>
-            <label>筛选音色
-            <select id="mw-dub-filter">
-              <option value="recommended">常用</option><option value="mine">我的音色</option>
-              <option value="corporate">企业宣传</option><option value="documentary">纪录片</option>
-              <option value="training">课程讲解</option><option value="event">活动播报</option>
-              <option value="park">园区预设</option><option value="mandarin">普通话</option>
-              <option value="all">全部音色</option>
-            </select></label>
-            <p id="mw-dub-sample-name" class="ui-note" role="status" hidden></p>
-            <audio id="mw-dub-sample" aria-label="音色样片" controls preload="none" hidden></audio>
-            <ul id="mw-dub-voice-list" class="mw-dub-voice-list ui-record-list" aria-label="音色列表"></ul>
-            <button id="mw-dub-design" type="button">用文字设计音色</button>
+        <h2 class="mw-dub-mobile">配音设置</h2>
+        <div class="ui-section mw-stack mw-dub-voice-panel">
+          <div class="ui-field">
+            <span class="mw-dub-mobile">音色</span>
+            <div class="mw-dub-desktop">
+              <div class="mw-dub-catalog-heading">
+                <h2>选择音色</h2>
+                <small id="mw-dub-chosen" class="mw-dub-chosen" role="status"></small>
+              </div>
+            </div>
+            <input type="hidden" id="mw-dub-voice">
+            <details id="mw-dub-voice-picker">
+              <summary id="mw-dub-voices">选择音色</summary>
+              <div class="mw-dub-desktop"><div id="mw-dub-categories" class="ui-record-list" role="group" aria-label="音色分类"></div></div>
+              <label class="mw-dub-mobile">筛选音色
+              <select id="mw-dub-filter">
+                <option value="recommended">常用</option><option value="mine">我的音色</option>
+                <option value="corporate">企业宣传</option><option value="documentary">纪录片</option>
+                <option value="training">课程讲解</option><option value="event">活动播报</option>
+                <option value="park">园区预设</option><option value="mandarin">普通话</option>
+                <option value="all">全部音色</option>
+              </select></label>
+              <p id="mw-dub-sample-name" class="ui-note" role="status" hidden></p>
+              <audio id="mw-dub-sample" aria-label="音色样片" controls preload="none" hidden></audio>
+              <ul id="mw-dub-voice-list" class="mw-dub-voice-list ui-record-list" aria-label="音色列表"></ul>
+              <button id="mw-dub-design" type="button">用文字设计音色</button>
+            </details>
+            <div id="mw-dub-description" class="mw-stack" hidden>
+              <label for="mw-dub-description-input">音色描述</label>
+              <textarea class="ui-text-grow mw-field-compact" rows="2" id="mw-dub-description-input" maxlength="100" placeholder="例如：清晰沉稳的中年女声，普通话"></textarea>
+              <button id="mw-dub-preview" type="button" disabled>生成试听</button>
+              <p id="mw-dub-sample-status" role="status" hidden></p>
+              <audio id="mw-dub-design-audio" aria-label="设计音色试听" controls preload="none" hidden></audio>
+            </div>
+          </div>
+        </div>
+        <div class="ui-section mw-stack mw-dub-param-panel">
+          <h2 class="mw-dub-desktop">配音参数</h2>
+          <div class="mw-dub-mobile">
+            <span id="mw-dub-speed-label">语速</span>
+            <div class="mw-dub-speed ui-record-list" role="group" aria-labelledby="mw-dub-speed-label">
+              <button type="button" data-dub-speed=".9" aria-pressed="false">偏慢</button>
+              <button type="button" data-dub-speed="1" aria-pressed="true">正常</button>
+              <button type="button" data-dub-speed="1.1" aria-pressed="false">偏快</button>
+            </div>
+          </div>
+          <div class="ui-field">
+            <label for="mw-dub-music">背景音乐</label>
+            <select id="mw-dub-music"><option value="">无背景音乐</option></select>
+            <audio id="mw-dub-music-audio" aria-label="背景音乐试听" controls preload="none" hidden></audio>
+          </div>
+          <details id="mw-dub-parameters">
+            <summary>更多设置</summary>
+            <div class="mw-dub-parameter-fields">
+              <label id="mw-dub-style-field">语气提示<textarea class="ui-text-grow mw-field-compact" rows="2" id="mw-dub-style" maxlength="100" placeholder="例如：温暖、沉稳、节奏明快"></textarea></label>
+              <label>精确语速<select id="mw-dub-speed"><option value=".75">0.75 倍</option><option value=".9">0.9 倍</option><option value="1" selected>1 倍</option><option value="1.1">1.1 倍</option><option value="1.25">1.25 倍</option></select></label>
+              <label>人声音量<select id="mw-dub-level"><option value="-12">降低 12 dB</option><option value="-6">降低 6 dB</option><option value="-3">降低 3 dB</option><option value="0" selected>默认</option><option value="3">提高 3 dB</option><option value="6">提高 6 dB</option></select></label>
+              <label id="mw-dub-music-level-field" hidden>背景音乐音量<select id="mw-dub-music-level"><option value="-30">轻 · −30 dB</option><option value="-24">较轻 · −24 dB</option><option value="-18" selected>适中 · −18 dB</option><option value="-12">较响 · −12 dB</option><option value="-6">响 · −6 dB</option></select></label>
+            </div>
           </details>
-          <div id="mw-dub-description" class="mw-stack" hidden>
-            <label for="mw-dub-description-input">音色描述</label>
-            <textarea class="ui-text-grow mw-field-compact" rows="2" id="mw-dub-description-input" maxlength="100" placeholder="例如：清晰沉稳的中年女声，普通话"></textarea>
-            <button id="mw-dub-preview" type="button" disabled>生成试听</button>
-            <p id="mw-dub-sample-status" role="status" hidden></p>
-            <audio id="mw-dub-design-audio" aria-label="设计音色试听" controls preload="none" hidden></audio>
+          <div id="mw-dub-footer" class="mw-panel-footer">
+            <button id="mw-dub-generate" class="primary-action" type="submit" disabled>生成配音</button>
+            <p id="mw-dub-availability" class="ui-note" role="status" hidden></p>
           </div>
-        </div>
-        <div>
-          <span id="mw-dub-speed-label">语速</span>
-          <div class="mw-dub-speed ui-record-list" role="group" aria-labelledby="mw-dub-speed-label">
-            <button type="button" data-dub-speed=".9" aria-pressed="false">偏慢</button>
-            <button type="button" data-dub-speed="1" aria-pressed="true">正常</button>
-            <button type="button" data-dub-speed="1.1" aria-pressed="false">偏快</button>
-          </div>
-        </div>
-        <div class="ui-field">
-          <label for="mw-dub-music">背景音乐</label>
-          <select id="mw-dub-music"><option value="">无背景音乐</option></select>
-          <audio id="mw-dub-music-audio" aria-label="背景音乐试听" controls preload="none" hidden></audio>
-        </div>
-        <details>
-          <summary>更多设置</summary>
-          <label id="mw-dub-style-field">语气提示<textarea class="ui-text-grow mw-field-compact" rows="2" id="mw-dub-style" maxlength="100" placeholder="例如：温暖、沉稳、节奏明快"></textarea></label>
-          <label>精确语速<select id="mw-dub-speed"><option value=".75">0.75 倍</option><option value=".9">0.9 倍</option><option value="1" selected>1 倍</option><option value="1.1">1.1 倍</option><option value="1.25">1.25 倍</option></select></label>
-          <label>人声音量<select id="mw-dub-level"><option value="-12">降低 12 dB</option><option value="-6">降低 6 dB</option><option value="-3">降低 3 dB</option><option value="0" selected>默认</option><option value="3">提高 3 dB</option><option value="6">提高 6 dB</option></select></label>
-          <label id="mw-dub-music-level-field" hidden>背景音乐音量<select id="mw-dub-music-level"><option value="-30">轻 · −30 dB</option><option value="-24">较轻 · −24 dB</option><option value="-18" selected>适中 · −18 dB</option><option value="-12">较响 · −12 dB</option><option value="-6">响 · −6 dB</option></select></label>
-        </details>
-        <div class="mw-panel-footer">
-          <button id="mw-dub-generate" class="primary-action" type="submit" disabled>生成配音</button>
-          <p id="mw-dub-availability" class="ui-note" role="status" hidden></p>
         </div>
       </section>
     </div>

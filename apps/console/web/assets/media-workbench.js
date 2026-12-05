@@ -98,17 +98,25 @@ function applyPermissions(){
 }
 
 const dubUseCases={
-  'corporate-female':['corporate','企业宣传'],
-  'promo-male':['corporate','企业宣传'],
-  'documentary-male':['documentary','纪录片旁白'],
-  'story-female':['documentary','故事旁白'],
-  'training-male':['training','课程讲解'],
-  'event-female':['event','活动开场'],
-  'announcement-male':['event','通知播报'],
-  'customer-female':['other','客服引导']
+  'corporate-female':['corporate','企业宣传','企业介绍、园区导览'],
+  'promo-male':['corporate','企业宣传','产品演示、短视频'],
+  'documentary-male':['documentary','纪录片旁白','自然与人文解说'],
+  'story-female':['documentary','故事旁白','人物故事、温情叙事'],
+  'training-male':['training','课程讲解','培训、操作步骤讲解'],
+  'event-female':['event','活动开场','开场介绍、现场串词'],
+  'announcement-male':['event','通知播报','公告、日程提醒'],
+  'customer-female':['other','客服引导','服务指引、常见问题']
 };
+const dubDesktop=matchMedia('(min-width: 1024px)');
+const dubFooter=$('dub-footer'),dubScriptPanel=document.querySelector('.mw-dub-script'),dubParamsPanel=dubFooter.parentElement;
+const dubDesktopCategories=[
+  ['recommended','常用'],['corporate','企业宣传'],['documentary','纪录片与故事'],
+  ['training','课程讲解'],['event','活动与播报'],['other','客服引导'],
+  ['park','园区预设'],['mandarin','普通话'],['mine','我的音色'],['all','全部音色']
+];
 const customDubVoice={key:'custom:custom',name:'用文字设计音色'};
 let dubVoices=[],dubVoiceSignature='',dubTrackSignature='',dubResultSignature='',dubHistorySignature='';
+let dubDesktopFilter='recommended',dubCategorySignature='',mobilePickerOpen=false,mobileParamsOpen=false;
 let dubPreviewTask=null,dubCurrentTask=null,dubCurrentSettings='',dubSubmitting=false;
 
 function setDubAudio(id,src=''){
@@ -125,7 +133,8 @@ function resetDub(){
   dubVoices=[];dubVoiceSignature='';dubTrackSignature='';dubResultSignature='';dubHistorySignature='';
   dubPreviewTask=null;dubCurrentTask=null;dubCurrentSettings='';
   $('dub-voice').value='';$('dub-voices').textContent='选择音色';
-  $('dub-voice-picker').open=false;$('dub-voice-list').replaceChildren();
+  mobilePickerOpen=false;$('dub-voice-picker').open=dubDesktop.matches;$('dub-voice-list').replaceChildren();
+  dubDesktopFilter='recommended';
   $('dub-filter').value='recommended';$('dub-music').replaceChildren(new Option('无背景音乐',''));
   $('dub-current').hidden=true;$('dub-current-output').replaceChildren();
   $('dub-history').open=false;$('dub-history').hidden=true;$('dub-results').replaceChildren();
@@ -141,35 +150,63 @@ function updateDubSelection(){
   const custom=key===customDubVoice.key;
   const voice=custom?customDubVoice:dubVoices.find(item=>item.key===key);
   $('dub-voices').textContent=voice?.name??'选择音色';
+  const chosen=$('dub-chosen');
+  const status=voice?'当前音色 · '+voice.name:'';
+  if(chosen.textContent!==status)chosen.textContent=status;
   $('dub-description').hidden=!custom;
   $('dub-description-input').required=custom;
   $('dub-style-field').hidden=custom;
 }
+function matchesDubFilter(voice,filter){
+  return filter==='all'||voice.category===filter||(filter==='recommended'&&voice.recommended);
+}
+function updateDubCategories(){
+  const categories=dubDesktopCategories.map(([key,label])=>[key,label,dubVoices.filter(voice=>matchesDubFilter(voice,key)).length]);
+  const region=$('dub-categories');
+  const signature=JSON.stringify(categories);
+  if(signature!==dubCategorySignature){
+    const focused=document.activeElement?.dataset.dubCategory;
+    dubCategorySignature=signature;
+    region.innerHTML=categories.map(([key,label,count])=>
+      `<button type="button" data-dub-category="${key}" aria-controls="mw-dub-voice-list">${label}<span class="mw-dub-size">${count}</span></button>`).join('');
+    if(focused)region.querySelector(`[data-dub-category="${focused}"]`)?.focus({preventScroll:true});
+  }
+  for(const button of region.children)button.setAttribute('aria-pressed',String(button.dataset.dubCategory===dubDesktopFilter));
+}
 function updateDubVoiceList(){
-  const selected=$('dub-voice').value,filter=$('dub-filter').value;
+  const desktop=dubDesktop.matches;
+  const selected=$('dub-voice').value,filter=desktop?dubDesktopFilter:$('dub-filter').value;
   const permissions=snapshot?.permissions??[];
-  const signature=JSON.stringify([dubVoices,selected,filter,permissions]);
+  const signature=JSON.stringify([dubVoices,selected,filter,permissions,desktop]);
   if(signature===dubVoiceSignature)return;
   dubVoiceSignature=signature;
-  const voices=dubVoices.filter(voice=>filter==='all'||voice.category===filter||(filter==='recommended'&&voice.recommended));
-  $('dub-voice-list').innerHTML=voices.map(voice=>{
+  if(desktop)updateDubCategories();
+  const voices=dubVoices.filter(voice=>matchesDubFilter(voice,filter));
+  const focused=document.activeElement;
+  const focusKey=desktop&&$('dub-voice-list').contains(focused)?(focused.dataset.dubUse??focused.dataset.dubListen):null;
+  const focusSelector=focused?.dataset.dubUse?'data-dub-use':'data-dub-listen';
+  const list=$('dub-voice-list'),scrollTop=list.scrollTop;
+  list.innerHTML=voices.map(voice=>{
     const name=esc(voice.name),key=esc(voice.key),chosen=selected===voice.key;
-    return `<li class="mw-dub-voice-row"><span><strong>${name}</strong><small>${esc(voice.hint)}</small></span>
+    return `<li class="mw-dub-voice-row"><span><strong>${name}</strong><small>${esc(desktop?(voice.desktopHint??voice.hint):voice.hint)}</small></span>
       <div class="mw-dub-voice-actions">
-        <button type="button" data-dub-listen="${key}" aria-label="听样片：${name}" ${permissions.includes('media.download')?'':'disabled'}>听样片</button>
-        <button type="button" data-dub-use="${key}" aria-label="使用：${name}" aria-pressed="${chosen}">${chosen?'已选':'使用'}</button>
+        <button type="button" data-dub-listen="${key}" aria-label="${desktop?'试听':'听样片'}：${name}" ${permissions.includes('media.download')?'':'disabled'}>${desktop?'试听':'听样片'}</button>
+        <button type="button" data-dub-use="${key}" aria-label="${desktop?(chosen?'已选用':'选用'):'使用'}：${name}" aria-pressed="${chosen}">${desktop?(chosen?'已选用':'选用'):(chosen?'已选':'使用')}</button>
       </div></li>`;
   }).join('')||'<li class="ui-note">这里还没有音色。</li>';
+  if(desktop)list.scrollTop=scrollTop;
+  if(focusKey)[...list.querySelectorAll(`[${focusSelector}]`)]
+    .find(button=>button.getAttribute(focusSelector)===focusKey)?.focus({preventScroll:true});
 }
 function selectDubVoice(key){
   $('dub-voice').value=key;
   dubPreviewTask=null;
   updateDubSelection();updateDubVoiceList();updateDubDesignPreview();
-  $('dub-voice-picker').open=false;
+  if(!dubDesktop.matches)$('dub-voice-picker').open=false;
   $('dub-sample-name').hidden=true;
   setDubAudio('dub-sample');
   if(key===customDubVoice.key)$('dub-description-input').focus();
-  else $('dub-voices').focus();
+  else if(!dubDesktop.matches)$('dub-voices').focus();
 }
 function updateDubDesignPreview(){
   const custom=dubVoice().voiceKind==='custom';
@@ -218,8 +255,8 @@ function updateDubResults(state){
 function updateDub(state){
   dubVoices=[
     ...(state.designedVoices??[]).map(({id,name})=>{
-      const [category,hint]=dubUseCases[id]??['other','合成音色'];
-      return {key:'designed:'+id,name,category,hint,recommended:['corporate-female','documentary-male','training-male','event-female'].includes(id)};
+      const [category,hint,desktopHint]=dubUseCases[id]??['other','合成音色'];
+      return {key:'designed:'+id,name,category,hint,desktopHint,recommended:['corporate-female','documentary-male','training-male','event-female'].includes(id)};
     }),
     ...(state.catalog?.presets??[]).map(({id,name,source})=>({key:'preset:'+id,name,category:source?'mandarin':'park',hint:source?'普通话':'园区预设',recommended:id.startsWith('jinhu-')})),
     ...profiles.map(p=>({key:'profile:'+p.taskId,name:p.name,category:'mine',hint:'已保存',blobId:p.savedSampleBlobId??p.result.previewBlobId}))
@@ -246,7 +283,26 @@ async function playDubAudio(audio){
   try{await audio.play();}
   catch(error){if(error.name!=='AbortError')message('无法播放试听，请重试。',true);}
 }
+function applyDubViewport(){
+  const picker=$('dub-voice-picker'),params=$('dub-parameters');
+  if(dubDesktop.matches){
+    mobilePickerOpen=picker.open;mobileParamsOpen=params.open;
+    picker.open=true;params.open=true;dubScriptPanel.append(dubFooter);
+  }else{
+    picker.open=mobilePickerOpen;params.open=mobileParamsOpen;dubParamsPanel.append(dubFooter);
+  }
+  updateDubVoiceList();
+}
+dubDesktop.addEventListener('change',applyDubViewport);
+applyDubViewport();
 $('dub-filter').onchange=updateDubVoiceList;
+$('dub-categories').onclick=event=>{
+  const category=event.target.closest('[data-dub-category]')?.dataset.dubCategory;
+  if(!category||category===dubDesktopFilter)return;
+  dubDesktopFilter=category;
+  updateDubVoiceList();
+  $('dub-voice-list').scrollTop=0;
+};
 $('dub-voice-list').onclick=event=>{
   const button=event.target.closest('button');
   if(!button)return;
@@ -289,7 +345,7 @@ $('dub-form').onsubmit=event=>{
   const styleField=$(voice.voiceKind==='custom'?'dub-description-input':'dub-style');
   if(voice.voiceKind==='custom'&&!styleField.value.trim()){message('请输入音色描述。',true);styleField.focus();return;}
   if(!text){message('请输入配音文案。',true);$('dub-text').focus();return;}
-  if(!voice.voiceId){$('dub-voice-picker').open=true;$('dub-voices').focus();return;}
+  if(!voice.voiceId){$('dub-voice-picker').open=true;(dubDesktop.matches?$('dub-categories').firstElementChild:$('dub-voices'))?.focus();return;}
   const speed=$('dub-speed'),music=$('dub-music');
   const settings=[$('dub-voices').textContent,speed.selectedOptions[0].textContent,music.selectedOptions[0].textContent].join(' · ');
   const input={operation:'dub',...voice,text,style:styleField.value,speed:Number(speed.value),
