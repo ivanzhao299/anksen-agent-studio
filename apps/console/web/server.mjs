@@ -70,7 +70,7 @@ import { assertRepositoryIdentity } from "../../../packages/orchestrator-core/li
 import { loadIdentityRuntimeConfig, proxyIdentityRequest } from "./identity-service.mjs";
 import { IdentityOwnerBootstrap, renderIdentityOwnerBootstrapPage } from "./identity-owner-bootstrap.mjs";
 import { renderConsolePage } from "./render.mjs";
-import { consoleWebRoutes } from "./routes.mjs";
+import { consoleWebRoutes, mediaWorkbenchRedirect } from "./routes.mjs";
 import { GovernedRunManager } from "./governed-run-manager.mjs";
 import { AgentAdminService } from "./agent-admin-service.mjs";
 import { loadProjectRegistrySync } from "./project-registry.mjs";
@@ -1044,20 +1044,25 @@ const server = createServer(async (request, response) => {
       response.end(request.method === "HEAD" ? undefined : await readFile(asset.path));
       return;
     }
-    if (pathname === "/video/workbench" && !mediaWorkbench.enabled) {sendJson(response,404,{status:"MEDIA_WORKBENCH_DISABLED"});return;}
-    if (!allowedPaths.has(pathname) && pathname !== "/video/workbench") {
+    const legacyMediaLocation = mediaWorkbenchRedirect(pathname, url.search);
+    if ((request.method === "GET" || request.method === "HEAD") && legacyMediaLocation) {
+      response.writeHead(308, { location: legacyMediaLocation, "cache-control": "no-store" });
+      response.end();
+      return;
+    }
+    if (pathname === "/media" && !mediaWorkbench.enabled) {sendJson(response,404,{status:"MEDIA_WORKBENCH_DISABLED"});return;}
+    if (!allowedPaths.has(pathname)) {
       response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
       response.end("Console route not found.");
       return;
     }
     const sessionSummary = await currentSessionSummary(accessBundle, sessionToken, { allow_default_user: false });
-    const html = await renderConsolePage(pathname === "/video/workbench" ? "/video" : pathname, {
+    const html = await renderConsolePage(pathname, {
       ...accessContext,
       entitlement: sessionSummary.entitlement ?? accessContext.entitlement ?? null,
       session: sessionSummary.session ?? null,
       membership: sessionSummary.membership ?? accessContext.membership ?? null
     }, {
-      mediaWorkbench: pathname === "/video/workbench",
       mediaProjectIds: mediaWorkbench.projectIds.filter(p => (accessContext.project_allowlist ?? []).some(x => x === "*" || x === p)),
       activeProjectId: url.searchParams.get("project") || undefined
     });

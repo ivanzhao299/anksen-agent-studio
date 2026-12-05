@@ -141,10 +141,10 @@ export const studioApplications = Object.freeze([
   },
   {
     id: "video-factory",
-    name: "视频工厂",
-    nameEn: "Video Factory",
+    name: "影音工作台",
+    nameEn: "Media Workbench",
     icon: "VID",
-    summary: "面向素材分析、脚本、视觉制作、渲染和发布的媒体生产应用。",
+    summary: "使用本机模型完成视频生成、声音克隆、转写字幕与配乐创作。",
     evidence: "USER_RECORDED",
     domainIds: ["video-production"]
   },

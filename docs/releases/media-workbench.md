@@ -1,6 +1,9 @@
 # 影音工作台
 
-入口 `/video/workbench`，复用原视频工厂访问权限；原 `/video` 业务页保留。
+独立模块入口 `/media`，侧栏直接显示“影音工作台”，复用已有访问权限。
+旧 `/video`、`/video/workbench` 以 308 跳转到 `/media` 并保留项目查询参数；原视频工厂业务面板及二级入口已移除。
+保留内部 `video` 路由权限及 `video-factory` 应用标识，兼容已有角色、业务记录及任务关联；不删除历史数据。
+通用业务台账组件、媒体 API、Worker 和本机模型仍被使用，不属于本次旧页面清理范围。
 默认关闭。启用需要 `STUDIO_MEDIA_WORKBENCH_ENABLED=true`、明确的
 `STUDIO_MEDIA_PROJECT_IDS`（逗号分隔）与可选 `STUDIO_MEDIA_WORKER_ID=mac-media-1`。
 写操作还需要原有 business.work.control 或 business.manage 权限。
@@ -35,7 +38,7 @@ Main push 只验证，生产 deploy job 仅 workflow_dispatch 触发。为避免
 ## 回退
 
 先将新增 systemd drop-in 的 STUDIO_MEDIA_WORKBENCH_ENABLED 改为 false，重载并重启
-Console，隐藏新入口并拒绝新请求。停止独立媒体执行器前先等当前任务结束；不要清理共享
+Console，拒绝影音页面和 API 的新请求；导航显示服务尚未启用。停止独立媒体执行器前先等当前任务结束；不要清理共享
 ComfyUI 队列。保留 runtime/global/access-users.json、素材和所有既有业务数据。
 需要回退应用源码时明确指定上一个已验证 SHA，并在发布锁内切换、构建和重启；不运行
 reset --hard、clean 或数据库回滚。新增元数据不删除，旧代码可以忽略它。
@@ -43,7 +46,7 @@ reset --hard、clean 或数据库回滚。新增元数据不删除，旧代码�
 
 ## 四项能力整合候选
 
-同一 `/video/workbench` 提供声音克隆、视频生成、转写与字幕、配乐生成；音色、产物和任务历史继续按用户及项目隔离。
+同一 `/media` 提供声音克隆、视频生成、转写与字幕、配乐生成；音色、产物和任务历史继续按用户及项目隔离。
 
 - 视频沿用 H3：608×352 / 1024×576 / 576×1024，56 / 124 / 243 帧，24fps，保留原生音轨。
 - 克隆沿用 VoxCPM2 参考音色、A/B 试听和完整参数复用；不导入本机私人音色目录。

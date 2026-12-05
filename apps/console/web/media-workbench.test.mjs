@@ -3,8 +3,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {renderConsolePage} from './render.mjs';
 const owner={authenticated:true,user:{user_id:'fixture-owner',display_name:'验收账号'},roles:[{role_id:'platform_owner'}],capabilities:['*'],project_allowlist:['*']};
-test('old video business surface remains default and new workbench is a separate opt-in surface',async()=>{
- const before=process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;try{delete process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;const old=await renderConsolePage('/video',owner);assert.doesNotMatch(old,/打开影音工作台 →/);assert.doesNotMatch(old,/id="mw-text"/);process.env.STUDIO_MEDIA_WORKBENCH_ENABLED='true';const entry=await renderConsolePage('/video',owner);assert.ok(/href="\/video\/workbench\?project=[^"]+"/.test(entry),"media entry preserves active project context");const workbench=await renderConsolePage('/video',owner,{mediaWorkbench:true,mediaProjectIds:['fixture-project']});for(const text of ['id="mw-text"','id="mw-profile"','id="mw-parameters"','id="mw-video"','/assets/media-workbench.js'])assert.ok(workbench.includes(text));assert.match(workbench,/>视频工厂</);assert.doesNotMatch(workbench,/__TOKEN__/);}finally{if(before===undefined)delete process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;else process.env.STUDIO_MEDIA_WORKBENCH_ENABLED=before;}
+test('media workbench replaces the factory surface as a first-class application', async () => {
+ const before=process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;
+ try {
+  process.env.STUDIO_MEDIA_WORKBENCH_ENABLED='true';
+  const html=await renderConsolePage('/media',owner,{mediaProjectIds:['fixture-project'],activeProjectId:'fixture-project'});
+  for (const text of ['id="mw-text"','id="mw-profile"','id="mw-parameters"','id="mw-video"','id="mw-transcribe"','id="mw-music"','/assets/media-workbench.js']) assert.ok(html.includes(text),text);
+  assert.match(html,/href="\/media\?project=[^"]+" title="影音工作台"/);
+  assert.doesNotMatch(html,/>视频工厂<|打开影音工作台 →|href="\/video|__TOKEN__/);
+  assert.doesNotMatch(html,/class="business-application/);
+  delete process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;
+  const disabled=await renderConsolePage('/media',owner);
+  assert.match(disabled,/影音服务尚未启用/);
+  assert.doesNotMatch(disabled,/id="mw-text"|>视频工厂</);
+ } finally {if(before===undefined)delete process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;else process.env.STUDIO_MEDIA_WORKBENCH_ENABLED=before;}
+});
+
+test('legacy bookmarks preserve project context and permissions stay compatible', async () => {
+ const {consoleWebRoutes,mediaWorkbenchRedirect}=await import('./routes.mjs');
+ const {evaluateConsoleRouteAccess}=await import('../../../packages/access-center/lib/access-center-utils.mjs');
+ const {getEnterpriseApplication}=await import('../../../packages/domain-center/lib/enterprise-applications.mjs');
+ assert.deepEqual(consoleWebRoutes.filter(r=>r.id==='video').map(r=>[r.label,r.path,r.navPath]),[['影音工作台','/media','/media']]);
+ for (const path of ['/video','/video/workbench']) assert.equal(mediaWorkbenchRedirect(path,'?project=fixture%20project'),'/media?project=fixture%20project');
+ assert.equal(mediaWorkbenchRedirect('/media','?project=x'),null);
+ assert.equal(mediaWorkbenchRedirect('/video/unknown'),null);
+ assert.equal(getEnterpriseApplication('video-factory').path,'/media');
+ assert.equal(getEnterpriseApplication('video-factory').name,'影音工作台');
+ assert.equal(evaluateConsoleRouteAccess('video',{authenticated:true,capabilities:['console.access','video.read']}).allowed,true);
+ assert.equal(evaluateConsoleRouteAccess('video',{authenticated:true,capabilities:['console.access']}).allowed,false);
 });
 
 test('narrow release can disable existing startup schema writes without switching the business backend',async()=>{const source=await readFile(new URL('./server.mjs',import.meta.url),'utf8');assert.match(source,/createBusinessApplicationRuntime\(\{ repoRoot, initializeSchema: process.env.STUDIO_BUSINESS_SCHEMA_INIT !== "false" \}\)/);});

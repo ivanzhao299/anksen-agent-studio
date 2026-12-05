@@ -90,7 +90,7 @@ export const domainCapabilityCatalog = [
   { id: "finance.read", label: "财务管理", description: "预算、费用、应收应付与财务分析" },
   { id: "manufacturing.read", label: "制造 ERP", description: "物料、BOM、工单、库存与质量" },
   { id: "smart_park.workspace", label: "智慧园区", description: "企业、空间、合同、工单与能源" },
-  { id: "video.read", label: "视频工厂", description: "视频生产、数字人与媒体交付" },
+  { id: "video.read", label: "影音工作台", description: "视频、声音克隆、转写字幕与配乐创作" },
   { id: "design.read", label: "平面设计", description: "设计系统、视觉生成与 Photoshop 生产" },
   { id: "cad.read", label: "工程 CAD", description: "图纸解析、校验、统计与工程报告" },
   { id: "software_development.use", label: "软件开发", description: "仓库分析、开发、测试与交付工作流" }

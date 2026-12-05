@@ -82,7 +82,7 @@ test("sidebar expansion restores labels and every route has a distinct icon cont
     "增长销售",
     "制造 ERP",
     "智慧园区",
-    "视频工厂",
+    "影音工作台",
     "凭证",
   ]) assert.ok(html.includes(`<span class="nav-label">${label}</span>`));
 
