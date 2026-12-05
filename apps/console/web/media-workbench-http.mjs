@@ -16,7 +16,22 @@ export async function handleMediaWorkbenchPublic({request,response,pathname,acce
         if(request.method==="POST"&&tail==="/uploads"){requirePermission("media.upload");sendJson(response,201,await mediaWorkbench.initialize(actor,await readJsonBody(request)));return;}
         if(request.method==="PUT"&&chunk){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.chunk(actor,chunk[1],chunk[2],await readRawBody(request)));return;}
         if(request.method==="POST"&&complete){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.complete(actor,complete[1]));return;}
-        if(request.method==="POST"&&tail==="/runs"){const body=await readJsonBody(request);requirePermission(mediaOperationPermission[body.operation]??"media.invalid");sendJson(response,201,await mediaWorkbench.submit(actor,body));return;}
+        if(request.method==="POST"&&tail==="/voice-source"){
+          requirePermission("media.voice.generate");requirePermission("media.download");
+          sendJson(response,200,await mediaWorkbench.voiceSource(actor,(await readJsonBody(request)).link));return;
+        }
+        const saveVoice=tail.match(/^\/voice-profiles\/([^/]+)\/save$/);
+        if(request.method==="POST"&&saveVoice){
+          requirePermission("media.voice.generate");requirePermission("media.download");
+          sendJson(response,200,await mediaWorkbench.saveLinkedVoice(actor,saveVoice[1],(await readJsonBody(request)).previewTaskId));return;
+        }
+        if(request.method==="POST"&&tail==="/runs"){
+          const body=await readJsonBody(request);
+          requirePermission(mediaOperationPermission[body.operation]??"media.invalid");
+          if(body.voiceSource!==undefined||body.linkedSourceTaskId||body.preview===true)requirePermission("media.download");
+          if(body.operation==="separate"&&body.voiceSource!==undefined&&body.blobId)requirePermission("media.upload");
+          sendJson(response,201,await mediaWorkbench.submit(actor,body));return;
+        }
         if(request.method==="POST"&&select){requirePermission("media.voice.generate");sendJson(response,200,await mediaWorkbench.selected(actor,select[1],(await readJsonBody(request)).variant));return;}
         sendJson(response,404,{status:"MEDIA_ROUTE_NOT_FOUND"});return;
       }catch(error){sendJson(response,error.status??400,{status:error.code??"MEDIA_REQUEST_FAILED",reason:error.message});return;}

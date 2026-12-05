@@ -95,3 +95,59 @@ test('dubbing validates its curated voice and numeric controls and fences backin
   assert.equal(preview.media.profileTaskId,null);
   assert.equal(preview.media.preview,true);
 });
+
+test('linked clone requires consent and a successful preview before the owner can publish', async t => {
+  const {m,a,broker}=await setup(t);
+  const owner={...a,projectId:'jinhu-smart-park'};
+  const other={...owner,userId:'other'};
+  await broker.register({workerId:'mac-media-1',projects:[{projectId:owner.projectId,pathRef:'local://media'}],
+    capabilities:['media.execute.v1'],lifecycle:{status:'READY'}});
+  await m.catalog({fields:[],operations:['separate','profile','dub']});
+  const {b:original}=await uploaded(m,owner,'自有录音.wav');
+  const link='https://www.douyin.com/video/10000000001';
+  const request={operation:'separate',requestId:'link',voiceSource:link,blobId:original.id,rememberOriginal:true};
+  const complete=async (row,artifact)=> {
+    const task=await broker.claim('mac-media-1');
+    assert.equal(task.taskId,row.taskId);
+    const lease={leaseToken:task.lease.token,fencingToken:task.lease.fencingToken};
+    const upload=await m.workerOutput('mac-media-1',task.taskId,{...lease,name:'media.wav',size:bytes.length,sha256:hash});
+    await m.workerChunk('mac-media-1',task.taskId,lease,upload.upload_id,0,bytes);
+    const blob=await m.workerCompleteUpload('mac-media-1',task.taskId,lease,upload.upload_id);
+    const result={...lease,status:'SUCCEEDED',evidence:{media:artifact(blob.id)}};
+    await m.validateResult('mac-media-1',task.taskId,result);
+    await broker.complete('mac-media-1',task.taskId,result);
+    return blob.id;
+  };
+
+  await assert.rejects(m.submit(owner,request),/授权/);
+  await assert.rejects(m.voiceSource(owner,'https://douyin.example/video/10000000001'),/有效/);
+  const separation=await m.submit(owner,{...request,voiceConsent:true});
+  const vocals=await complete(separation,id=>({blobId:id,duration:8}));
+  assert.deepEqual((await m.voiceSource(owner,'分享作品 '+link+'?share_token=private')).original,{name:original.name});
+  assert.equal((await m.voiceSource(other,link)).original,null);
+  assert.equal((await m.voiceSource(a,link)).original,null);
+  await assert.rejects(m.submit(other,{...request,voiceConsent:true}),/NOT_FOUND/);
+  const replay=await m.submit(owner,{operation:'separate',requestId:'reuse',voiceSource:link,voiceConsent:true});
+  assert.equal(replay.assets[0].id,original.id);
+  await complete(replay,id=>({blobId:id,duration:8}));
+
+  const clone={operation:'profile',requestId:'draft',linkedSourceTaskId:separation.taskId,blobId:vocals,
+    voiceConsent:true,start:1,end:5,name:'链接音色'};
+  await assert.rejects(m.submit(owner,{...clone,blobId:original.id}),/本次导入/);
+  await assert.rejects(m.submit(owner,{...clone,end:9}),/音频时长/);
+  const draft=await m.submit(owner,clone);
+  assert.equal(draft.draft,true);
+  await complete(draft,id=>({previewBlobId:id,referenceSeconds:4}));
+  const dub={operation:'dub',requestId:'dub',voiceKind:'profile',voiceId:draft.taskId,text:'欢迎来到金湖。'};
+  await assert.rejects(m.submit(owner,dub),/先保存/);
+  const preview=await m.submit(owner,{...dub,requestId:'preview',preview:true});
+  await assert.rejects(m.saveLinkedVoice(owner,draft.taskId,preview.taskId),/先生成/);
+  await assert.rejects(m.saveLinkedVoice(other,draft.taskId,preview.taskId),/NOT_FOUND/);
+  const sample=await complete(preview,id=>({blobId:id,duration:4}));
+  const published=await m.saveLinkedVoice(owner,draft.taskId,preview.taskId);
+  assert.equal(published.draft,false);
+  assert.equal(published.savedSampleBlobId,sample);
+  assert.deepEqual(await m.saveLinkedVoice(owner,draft.taskId,preview.taskId),published);
+  await assert.rejects(m.artifact(other,sample),/NOT_FOUND/);
+  assert.ok((await m.submit(owner,dub)).taskId);
+});

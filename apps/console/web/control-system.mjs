@@ -8,8 +8,26 @@ html[data-theme] .ui-workspace h2{font-size:20px;line-height:1.4;letter-spacing:
 html[data-theme] .ui-workspace h3{font-size:16px;line-height:1.5;margin:0 0 16px}
 html[data-theme] .ui-workspace :is(label,.ui-field){display:block;font-size:14px;font-weight:550;line-height:1.5;margin:0 0 20px}
 html[data-theme] .ui-workspace .ui-field>label{margin:0 0 8px}
-html[data-theme] main .ui-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){box-sizing:border-box;width:100%;min-width:0;min-height:var(--ui-input-height,var(--ui-control-size));margin-top:var(--ui-field-gap);padding:10px 12px;border:1px solid var(--theme-border-strong);border-radius:10px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:16px;font-weight:400;line-height:1.5}
+html[data-theme] main .ui-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){box-sizing:border-box;width:100%;min-width:0;min-height:var(--ui-input-height,var(--ui-control-size));margin-top:var(--ui-input-gap,var(--ui-field-gap));padding:10px 12px;border:1px solid var(--theme-border-strong);border-radius:10px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:16px;font-weight:400;line-height:1.5}
 html[data-theme] .ui-workspace textarea{--ui-input-height:128px;min-height:128px;resize:vertical}
+html[data-theme] .ui-workspace textarea.ui-text-grow{
+  --ui-input-height:var(--ui-text-min,6rem);
+  display:block;
+  min-block-size:var(--ui-input-height);
+  max-block-size:var(--ui-text-max, min(45svh,22rem));
+  overflow-y:auto;
+  overflow-wrap:anywhere;
+}
+@supports(field-sizing:content){
+  html[data-theme] .ui-workspace textarea.ui-text-grow{field-sizing:content;resize:none}
+}
+html[data-theme] .ui-workspace .ui-field>label:has(+ :is(input,select,textarea,.ui-field-row)){margin-block-end:0}
+html[data-theme] .ui-workspace .ui-field-row{display:flex;margin-block-start:var(--ui-field-gap);flex-wrap:wrap;align-items:flex-start;gap:var(--ui-field-gap)}
+html[data-theme] .ui-workspace .ui-field-row>:is(select,textarea){--ui-input-gap:0;flex:1 1 12rem}
+@media(max-width:600px){
+  html[data-theme] .ui-workspace .ui-field-row>:is(select,textarea){flex-basis:100%}
+  html[data-theme] .ui-workspace .ui-field-row>button{flex:1}
+}
 html[data-theme] .ui-workspace :is(input,textarea)::placeholder{color:var(--theme-text-soft);opacity:1}
 html[data-theme] .ui-workspace .ui-tabs.ui-tabs-compact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 html[data-theme] .ui-workspace .ui-back{margin-bottom:16px}

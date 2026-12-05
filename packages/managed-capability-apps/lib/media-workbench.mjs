@@ -13,6 +13,38 @@ const operations = new Set(['separate','profile','voice','dub','video','transcri
 const outputTypes = {...types, '.json':'application/json; charset=utf-8', '.srt':'application/x-subrip; charset=utf-8'};
 const clone = value => structuredClone(value);
 
+const ownedVoiceProject = 'jinhu-smart-park';
+const sourceLinkError = () => fail('请粘贴有效的抖音作品链接。');
+
+function douyinLink(value) {
+  if (typeof value !== 'string' || value.length > 2000) sourceLinkError();
+  const match = value.match(/https:\/\/[^\s<>"'，。！？、；）》】]+/i);
+  const url = URL.parse(match?.[0] ?? '');
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) sourceLinkError();
+  const video = /^\/video\/(\d{6,24})\/?$/.exec(url.pathname);
+  if (['www.douyin.com','douyin.com'].includes(url.hostname) && video) {
+    return { url: 'https://www.douyin.com/video/'+video[1], short: false };
+  }
+  if (url.hostname === 'v.douyin.com' && /^\/[A-Za-z0-9_-]{3,32}\/?$/.test(url.pathname)) {
+    return { url: 'https://v.douyin.com/'+url.pathname.split('/')[1]+'/', short: true };
+  }
+  sourceLinkError();
+}
+
+async function linkAliases(link) {
+  if (!link.short) return [link.url];
+  try {
+    const response = await fetch(link.url, {redirect:'manual', signal:AbortSignal.timeout(2500)});
+    await response.body?.cancel();
+    if (![301,302,303,307,308].includes(response.status)) return [link.url];
+    const target = douyinLink(response.headers.get('location'));
+    if (!target.short) return [target.url, link.url];
+  } catch {
+    // A blocked or expired short link can still match a previously registered original.
+  }
+  return [link.url];
+}
+
 // Business metadata only. Execution, leases, fencing and task status belong to ResidentWorkerBroker.
 export class MediaWorkbench {
   constructor({ repoRoot, broker, enabled = false, workerId = 'mac-media-1', projectIds = [], clock = () => new Date() }) {
@@ -67,9 +99,41 @@ export class MediaWorkbench {
     const items=runs.map(row=>{const task=d.tasks.find(t=>t.taskId===row.taskId),rawResult=task?.result?.evidence?.media??null,result=rawResult?.variants?{...rawResult,variants:rawResult.variants.filter(v=>v.status!=='FAILED'),failedVariants:rawResult.variants.filter(v=>v.status==='FAILED')}:rawResult;return {...row,status:task?.status??'QUEUED',stage:task?.status==='LEASED'?task.progressStage:null,result,error:task?.status==='FAILED'?task.result?.summary:null};});
     return {device:await this.device(),catalog:s.catalog,designedVoices:s.catalog?.operations?.includes('dub')?mediaDesignedVoices.map(({id,name})=>({id,name})):[],items,preference:s.preferences[this.key(actor)]??null};
   }
+  ownedOriginal(state, actor, aliases) {
+    if (actor.projectId !== ownedVoiceProject) return null;
+    const originals = state.voiceOriginals?.[this.key(actor)];
+    return aliases.map(link => state.blobs[originals?.[link]]).find(blob => blob?.owner === this.key(actor)) ?? null;
+  }
+
+  async voiceSource(actor, value) {
+    const link = douyinLink(value);
+    const state = await this.load();
+    const original = this.ownedOriginal(state, actor, await linkAliases(link));
+    return {link:link.url, original:original ? {name:original.name} : null};
+  }
+
+  async saveLinkedVoice(actor, profileId, previewId) {
+    return this.mutate(async state => {
+      const row = this.own(state.runs[id(profileId)], actor);
+      if (row.operation !== 'profile' || !row.linkedSourceTaskId) fail('MEDIA_LINK_PROFILE_INVALID');
+      if (!row.draft) return clone(row);
+      const preview = this.own(state.runs[id(previewId)], actor);
+      const tasks = (await this.broker.dashboard()).tasks;
+      const sample = tasks.find(task => task.taskId === preview.taskId && task.status === 'SUCCEEDED')?.result?.evidence?.media;
+      if (preview.operation !== 'dub' || !preview.preview || preview.voiceKind !== 'profile' ||
+          preview.voiceId !== row.taskId || !sample?.blobId) fail('请先生成并试听克隆音色。', 409);
+      this.own(state.blobs[sample.blobId], actor);
+      row.draft = false;
+      row.savedSampleBlobId = sample.blobId;
+      return clone(row);
+    });
+  }
+
   async submit(actor,input) {
     if(!operations.has(input.operation))fail('MEDIA_OPERATION_INVALID');
     const requestId=id(input.requestId),owner=this.key(actor),taskId='media-'+digest(owner+':'+requestId).slice(0,40);
+    const linked = input.operation === 'separate' && input.voiceSource !== undefined;
+    const aliases = linked ? await linkAliases(douyinLink(input.voiceSource)) : [];
     return this.mutate(async s=>{
       if(s.runs[taskId])return clone(s.runs[taskId]);
       if(input.operation==='profile'&&input.presetId){
@@ -81,9 +145,30 @@ export class MediaWorkbench {
       if((await this.broker.dashboard()).tasks.filter(t=>t.kind==='MEDIA'&&['QUEUED','LEASED'].includes(t.status)).length>=4)fail('MEDIA_ADMISSION_LIMIT',429);
       const p=clone(input.parameters??{});if(!p||Array.isArray(p)||typeof p!=='object')fail('MEDIA_PARAMETERS_INVALID');
       const assets=[];const getBlob=v=>{const b=this.own(s.blobs[id(v)],actor);assets.push({id:b.id,extension:b.extension,sha256:b.sha256,size:b.size});return b.id;};
-      const profile=v=>{const row=this.own(s.runs[id(v)],actor);if(row.operation!=='profile')fail('MEDIA_PROFILE_INVALID');return row.taskId;};
+      const profile=v=>{const row=this.own(s.runs[id(v)],actor);if(row.operation!=='profile'||row.draft)fail('MEDIA_PROFILE_INVALID');return row.taskId;};
       let spec={operation:input.operation,parameters:p};
-      if(input.operation==='separate') spec.blobId=getBlob(input.blobId);
+      let linkedOriginal = null;
+      if (linked) {
+        if (input.voiceConsent !== true) fail('请先确认声音克隆授权。');
+        linkedOriginal = input.blobId ? this.own(s.blobs[id(input.blobId)], actor) : this.ownedOriginal(s, actor, aliases);
+        if (!linkedOriginal) fail('没有匹配的原片，请补传授权素材。', 409);
+        if (!/^(audio|video)\//.test(types[linkedOriginal.extension] ?? '')) fail('请选择音频或视频。');
+        if (input.rememberOriginal === true) {
+          if (actor.projectId !== ownedVoiceProject || !input.blobId) fail('当前项目不能登记金湖自有作品。', 403);
+          const existing = this.ownedOriginal(s, actor, aliases);
+          if (existing && existing.sha256 !== linkedOriginal.sha256) fail('该作品已有登记原片，请直接使用。', 409);
+        }
+      }
+      if(input.operation==='separate') spec.blobId=getBlob(linkedOriginal?.id ?? input.blobId);
+      if (input.operation === 'profile' && input.linkedSourceTaskId) {
+        if (input.presetId || input.voiceConsent !== true) fail('请先确认声音克隆授权。');
+        const source = this.own(s.runs[id(input.linkedSourceTaskId)], actor);
+        const task = (await this.broker.dashboard()).tasks.find(task => task.taskId === source.taskId);
+        const result = task?.result?.evidence?.media;
+        if (source.operation !== 'separate' || !source.voiceSource || task?.status !== 'SUCCEEDED' ||
+            result?.blobId !== input.blobId) fail('请选择本次导入提取的人声。', 409);
+        if (input.end > result.duration) fail('结束时间不能超过人声音频时长。');
+      }
       if(input.operation==='profile' && input.presetId) {
         const preset=s.catalog?.presets?.find(x=>x.id===input.presetId);
         if(!preset)fail('MEDIA_PRESET_UNAVAILABLE');
@@ -129,7 +214,9 @@ export class MediaWorkbench {
           ({id:presetId,name:voiceName}=preset);
         }else if(voiceKind==='profile'){
           if(!readyRun(voiceId,'profile')?.previewBlobId)fail('MEDIA_DUB_VOICE_INVALID');
-          profileTaskId=voiceId;voiceName=s.runs[voiceId].name;
+          const row = s.runs[voiceId];
+          if (row.draft && !preview) fail('请先保存音色再用于配音。', 409);
+          profileTaskId=voiceId;voiceName=row.name;
         }else fail('MEDIA_DUB_VOICE_INVALID');
         let musicBlobId=null;
         if(!preview&&input.musicTaskId){
@@ -158,6 +245,19 @@ export class MediaWorkbench {
       const row={taskId,owner,...(spec.presetId?{presetId:spec.presetId}:{}),...(input.operation==='dub'?{voiceId:spec.voiceId,voiceKind:spec.voiceKind,preview:spec.preview}:{}),operation:input.operation,name:String(spec.name??input.name??input.title??'').slice(0,80),createdAt:this.clock().toISOString(),assets};
       // Store a deterministic task reference before enqueue; retry resumes the same broker task.
       await this.broker.enqueue({taskId,projectId:actor.projectId,goal:`影音工作台：${input.operation}`,kind:'MEDIA',mode:'GOVERNED_WRITE',approved:true,media:{...spec,owner,assets},requiredWorkerId:this.workerId},{userId:actor.userId});
+      if (linked) {
+        row.name = linkedOriginal.name.slice(0,80);
+        row.voiceSource = aliases[0];
+        row.originalName = linkedOriginal.name;
+        if (input.rememberOriginal === true) {
+          const originals = (s.voiceOriginals ??= {})[owner] ??= {};
+          for (const link of aliases) originals[link] = linkedOriginal.id;
+        }
+      }
+      if (input.operation === 'profile' && input.linkedSourceTaskId) {
+        row.linkedSourceTaskId = input.linkedSourceTaskId;
+        row.draft = true;
+      }
       s.runs[taskId]=row;return clone(row);
     });
   }
