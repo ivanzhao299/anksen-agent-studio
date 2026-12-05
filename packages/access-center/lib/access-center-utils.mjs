@@ -201,11 +201,7 @@ export function evaluateStudioPassword(password, username = "") {
   const value = String(password ?? "");
   const normalizedUsername = String(username ?? "").trim().toLowerCase();
   const checks = {
-    minimum_length: value.length >= 12,
-    uppercase: /[A-Z]/.test(value),
-    lowercase: /[a-z]/.test(value),
-    number: /\d/.test(value),
-    symbol: /[^A-Za-z0-9\s]/.test(value),
+    minimum_length: value.length >= 8,
     no_whitespace: !/\s/.test(value),
     excludes_username: !normalizedUsername || !value.toLowerCase().includes(normalizedUsername),
     not_common: !/(password|12345678|qwerty|studiopilot)/i.test(value)
@@ -1207,7 +1203,7 @@ export async function accessSecuritySummary(bundle, userId, session = null) {
     account: sanitizeUser(user),
     auth_mode: bundle.policy.auth_mode,
     session,
-    requirements: { minimum_length: 12, uppercase: true, lowercase: true, number: true, symbol: true, whitespace_allowed: false, username_allowed: false },
+    requirements: { minimum_length: 8, uppercase: false, lowercase: false, number: false, symbol: false, whitespace_allowed: false, username_allowed: false },
     recent_events: (await recentAccessSecurityEvents(user.user_id)).filter((event) => ["PASSWORD_CHANGED", "PASSWORD_CHANGE_REJECTED"].includes(event.event_type)).map((event) => ({
       event_id: event.event_id,
       event_type: event.event_type,
