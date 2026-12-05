@@ -2688,9 +2688,9 @@ export async function getConversationAction(runId) {
   return publicRun(actionRuns.get(runId));
 }
 
-export async function getLatestConversationAction() {
+export async function getLatestConversationAction(accept = () => true) {
   await hydrateConversationRuns();
-  const latest = [...actionRuns.values()].sort((left, right) => Date.parse(right.updated_at ?? right.created_at ?? 0) - Date.parse(left.updated_at ?? left.created_at ?? 0))[0];
+  const latest = [...actionRuns.values()].filter(accept).sort((left, right) => Date.parse(right.updated_at ?? right.created_at ?? 0) - Date.parse(left.updated_at ?? left.created_at ?? 0))[0];
   return publicRun(latest);
 }
 
@@ -2807,7 +2807,7 @@ export async function executeDryRunAction(input) {
   return executeConsoleAction(input);
 }
 
-export async function latestActionLog() {
+export async function latestActionLog(accept = () => true) {
   const absoluteDir = resolve(repoRoot, actionLogDir);
   if (!existsSync(absoluteDir)) return null;
   const entries = await readdir(absoluteDir, { withFileTypes: true });
@@ -2819,12 +2819,11 @@ export async function latestActionLog() {
     jsonFiles.push({ absolutePath, mtimeMs: stats.mtimeMs });
   }
   jsonFiles.sort((left, right) => right.mtimeMs - left.mtimeMs || left.absolutePath.localeCompare(right.absolutePath));
-  const latest = jsonFiles[0];
-  if (!latest) return null;
-  return {
-    path: relative(repoRoot, latest.absolutePath),
-    data: JSON.parse(await readFile(latest.absolutePath, "utf8"))
-  };
+  for (const entry of jsonFiles) {
+    const data = JSON.parse(await readFile(entry.absolutePath, "utf8"));
+    if (accept(data)) return { path: relative(repoRoot, entry.absolutePath), data };
+  }
+  return null;
 }
 
 export function actionServerSummary() {

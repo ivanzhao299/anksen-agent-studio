@@ -1,3 +1,4 @@
+import { permittedProjects, canReadAgentRecord } from "./session-navigation.mjs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -596,7 +597,7 @@ export async function loadConsoleLocalData(options = {}) {
     readExampleDirectory(exampleDirs.credentialVault),
     readExampleDirectory(exampleDirs.accessCenter),
     latestAutopilotRun(),
-    latestActionLog(),
+    latestActionLog(record => !options.accessContext || canReadAgentRecord(options.accessContext, record)),
     loadProjectRegistry(),
     readProjectStates(),
     readProjectBindings(),
@@ -660,8 +661,11 @@ export async function loadConsoleLocalData(options = {}) {
   const allProjectProposals = [...projectProposals, ...modelGatewayProposals];
   const allProjectQueueInjectionAudits = [...projectQueueInjectionAudits, ...modelGatewayQueueInjectionAudits];
   const projectRouterLifecycle = buildProjectRouterLifecycle(projectDispatchPlans, allProjectProposals, allProjectQueueInjectionAudits, controlledWorkerQueuePreflightTasks, workerClaimAudits);
-  const activeProjectId = resolveActiveProjectId(options.activeProjectId, projectRegistry);
-  const activeProject = projectRegistry.find((project) => project.project_id === activeProjectId) ?? projectRegistry[0] ?? null;
+  const visibleProjects = options.accessContext ? permittedProjects(options.accessContext, projectRegistry) : projectRegistry;
+  const activeProjectId = resolveActiveProjectId(options.activeProjectId, visibleProjects);
+  const activeProject = visibleProjects.find((project) => project.project_id === activeProjectId) ?? visibleProjects[0] ?? null;
+  const actionSummary = actionServerSummary();
+  if (options.accessContext) actionSummary.projects = permittedProjects(options.accessContext, actionSummary.projects);
   const activeProjectState = projectStates.find((project) => project.project_id === activeProjectId)?.data
     ?? {};
 
@@ -683,7 +687,7 @@ export async function loadConsoleLocalData(options = {}) {
     decisionLog,
     project_router: {
       workspace: attachedProjectWorkspace ?? {},
-      projects: projectRegistry,
+      projects: visibleProjects,
       bindings: projectBindings,
       binding_count: projectBindings.length,
       dispatch_plans: projectDispatchPlans,
@@ -716,7 +720,7 @@ export async function loadConsoleLocalData(options = {}) {
     accessInvites,
     consoleActions,
     managedCapabilityApps,
-    actionServer: actionServerSummary(),
+    actionServer: actionSummary,
     runtime: {
       examples: runtimeCenterExamples,
       profile_count: countArray(runtimeProfiles?.profiles, "profiles"),

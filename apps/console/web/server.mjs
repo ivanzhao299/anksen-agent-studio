@@ -1,3 +1,4 @@
+import { sessionLanding, permitsProject, hasSessionCapability, canReadAgentRecord, pageAccess } from "./session-navigation.mjs";
 import { handleAccessAdministration } from "./access-administration-http.mjs";
 import { handleMediaWorkbenchPublic, handleMediaWorkbenchWorker, projectResidentControlWithoutMedia } from "./media-workbench-http.mjs";
 import { execFileSync } from "node:child_process";
@@ -325,7 +326,7 @@ const server = createServer(async (request, response) => {
       && accessContext.authenticated
     ) {
       response.writeHead(303, {
-        location: "/",
+        location: sessionLanding(accessContext, mediaWorkbench.projectIds),
         "cache-control": "no-store"
       });
       response.end();
@@ -384,7 +385,8 @@ const server = createServer(async (request, response) => {
         sendJson(response, 401, result);
         return;
       }
-      sendJson(response, 200, result, {
+      const loginContext = await resolveSessionContext(await loadAccessCenter(), { session_token: result.token, allow_default_user: false });
+      sendJson(response, 200, { ...result, next: sessionLanding(loginContext, mediaWorkbench.projectIds) }, {
         "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, Boolean(identityRuntime) || String(request.headers["x-forwarded-proto"] ?? "") === "https")
       });
       return;
@@ -578,7 +580,7 @@ const server = createServer(async (request, response) => {
             user_agent: request.headers["user-agent"] ?? "unknown"
           });
           passwordChangeFailures.delete(attemptKey);
-          sendJson(response, 200, { status: result.status, session: result.session, revoked_session_count: result.revoked_session_count, audit_status: result.audit_status }, {
+          sendJson(response, 200, { status: result.status, session: result.session, revoked_session_count: result.revoked_session_count, audit_status: result.audit_status, next: accessContext.user?.must_change_password ? sessionLanding(accessContext, mediaWorkbench.projectIds, { passwordChanged: true }) : null }, {
             "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, Boolean(identityRuntime) || String(request.headers["x-forwarded-proto"] ?? "") === "https")
           });
         } catch (error) {
@@ -966,8 +968,14 @@ const server = createServer(async (request, response) => {
       }));
       return;
     }
+    const agentHistoryRequest = ["/api/actions/latest", "/api/action-log/latest", "/api/runtime/identity-usage"].includes(pathname)
+      || (pathname === "/api/governed-runs" && request.method === "GET")
+      || Boolean(actionRunMatch || actionCancelMatch);
+    if (agentHistoryRequest && !hasSessionCapability(accessContext, "autopilot.plan")) {
+      sendJson(response, 403, { status: "AGENT_HISTORY_ACCESS_DENIED" }); return;
+    }
     if (request.method === "GET" && pathname === "/api/actions/latest") {
-      const run = await getLatestConversationAction();
+      const run = await getLatestConversationAction(record => canReadAgentRecord(accessContext, record));
       sendJson(response, run ? 200 : 404, run ?? { status: "EMPTY" });
       return;
     }
@@ -976,7 +984,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "GET" && pathname === "/api/governed-runs") {
-      sendJson(response, 200, { runs: await governedRunManager.list() });
+      sendJson(response, 200, { runs: (await governedRunManager.list()).filter(record => canReadAgentRecord(accessContext, record)) });
       return;
     }
     if (request.method === "POST" && pathname === "/api/governed-runs") {
@@ -1012,10 +1020,14 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === "GET" && actionRunMatch) {
       const run = await getConversationAction(decodeURIComponent(actionRunMatch[1]));
+      if (run && !canReadAgentRecord(accessContext, run)) { sendJson(response, 403, { status: "AGENT_HISTORY_ACCESS_DENIED" }); return; }
       sendJson(response, run ? 200 : 404, run ?? { status: "NOT_FOUND", run_id: actionRunMatch[1] });
       return;
     }
     if (request.method === "POST" && actionCancelMatch) {
+      const existing = await getConversationAction(decodeURIComponent(actionCancelMatch[1]));
+      if (existing && !canReadAgentRecord(accessContext, existing)) { sendJson(response, 403, { status: "AGENT_HISTORY_ACCESS_DENIED" }); return; }
+      if (!requireSameOrigin(request)) { sendJson(response, 403, { status: "SAME_ORIGIN_REQUIRED" }); return; }
       const run = await cancelConversationAction(decodeURIComponent(actionCancelMatch[1]));
       sendJson(response, run ? 200 : 404, run ?? { status: "NOT_FOUND", run_id: actionCancelMatch[1] });
       return;
@@ -1039,7 +1051,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === "GET" && pathname === "/api/action-log/latest") {
-      sendJson(response, 200, await latestActionLog() ?? { status: "EMPTY", path: null });
+      sendJson(response, 200, await latestActionLog(record => canReadAgentRecord(accessContext, record)) ?? { status: "EMPTY", path: null });
       return;
     }
     if ((request.method === "GET" || request.method === "HEAD") && staticAssets.has(pathname)) {
@@ -1063,6 +1075,15 @@ const server = createServer(async (request, response) => {
       response.end("Console route not found.");
       return;
     }
+    const requestedProject = url.searchParams.get("project");
+    if (accessContext.authenticated) {
+      if (requestedProject && !permitsProject(accessContext, requestedProject)) { sendJson(response, 403, { status: "PROJECT_ACCESS_DENIED" }); return; }
+      if (pathname === "/" && !hasSessionCapability(accessContext, "autopilot.plan")) {
+        response.writeHead(303, { location: sessionLanding(accessContext, mediaWorkbench.projectIds), "cache-control": "no-store" }); response.end(); return;
+      }
+      const route = consoleWebRoutes.find(item => item.path === pathname);
+      if (route && !["/login", "/register"].includes(pathname) && !pageAccess(accessContext, route.id, requestedProject)) { sendJson(response, 403, { status: "PAGE_ACCESS_DENIED" }); return; }
+    }
     const sessionSummary = await currentSessionSummary(accessBundle, sessionToken, { allow_default_user: false });
     const html = await renderConsolePage(pathname, {
       ...accessContext,
@@ -1071,7 +1092,8 @@ const server = createServer(async (request, response) => {
       membership: sessionSummary.membership ?? accessContext.membership ?? null
     }, {
       mediaProjectIds: mediaWorkbench.projectIds.filter(p => (accessContext.project_allowlist ?? []).some(x => x === "*" || x === p)),
-      activeProjectId: url.searchParams.get("project") || undefined
+      activeProjectId: requestedProject || undefined,
+      accessContext
     });
     response.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
