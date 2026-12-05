@@ -1,3 +1,5 @@
+import { readAdministration, persistAccessDocument, atomicJson } from "./access-admin-store.mjs";
+import { mediaPermissions, mediaPresetRoles } from "./media-permissions.mjs";
 import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -16,11 +18,12 @@ const examplePaths = {
   invites: resolve(packageRoot, "examples/access-invites.example.json")
 };
 
+export const accessDataRoot = resolve(process.env.STUDIO_ACCESS_DATA_DIR ?? resolve(repoRoot, "runtime/global"));
 const runtimePaths = {
-  state: resolve(repoRoot, "runtime/global/access-state.json"),
-  users: resolve(repoRoot, "runtime/global/access-users.json"),
-  memberships: resolve(repoRoot, "runtime/global/access-memberships.json"),
-  invites: resolve(repoRoot, "runtime/global/access-invites.json")
+  state: resolve(accessDataRoot, "access-state.json"),
+  users: resolve(accessDataRoot, "access-users.json"),
+  memberships: resolve(accessDataRoot, "access-memberships.json"),
+  invites: resolve(accessDataRoot, "access-invites.json")
 };
 const accessSecurityAuditPath = resolve(repoRoot, "runtime/local-services/access-security-audit.jsonl");
 
@@ -164,6 +167,7 @@ const consoleActionCatalog = {
 };
 
 const consoleRouteCatalog = {
+  accessAdmin: ["console.access", "access.manage"],
   account: ["console.access"],
   cockpit: ["console.access"],
   work: ["console.access", "work.read"],
@@ -228,8 +232,7 @@ async function readJson(path, fallback = null) {
 }
 
 async function writeJson(path, value) {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await atomicJson(path, value);
 }
 
 function slugifySegment(value, fallback = "item") {
@@ -248,12 +251,12 @@ function sanitizeUser(user) {
 }
 
 async function persistUsersDocument(document) {
-  await writeJson(runtimePaths.users, document);
+  await persistAccessDocument(accessDataRoot, "users", document);
   return runtimePaths.users;
 }
 
 async function persistMembershipsDocument(document) {
-  await writeJson(runtimePaths.memberships, document);
+  await persistAccessDocument(accessDataRoot, "memberships", document);
   return runtimePaths.memberships;
 }
 
@@ -371,6 +374,7 @@ function ensureMembershipDocument(bundle) {
   return {
     schema_version: bundle.memberships.schema_version ?? 1,
     workspace_id: bundle.memberships.workspace_id ?? bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
+    access_revision: bundle.memberships.access_revision,
     memberships: [...(bundle.memberships.memberships ?? [])]
   };
 }
@@ -387,6 +391,7 @@ function ensureUserDocument(bundle) {
   return {
     schema_version: bundle.users.schema_version ?? 1,
     password_algorithm: bundle.users.password_algorithm ?? "scrypt",
+    access_revision: bundle.users.access_revision,
     users: [...(bundle.users.users ?? [])]
   };
 }
@@ -573,14 +578,15 @@ function buildProfile(bundle, user) {
   if (!user || user.status !== "ACTIVE") return defaultAnonymousContext(bundle);
   const workspaceId = bundle.state.workspace_id ?? bundle.policy.default_workspace_id;
   const membership = membershipDefinition(bundle, user.user_id, workspaceId);
-  const roleIds = unique([...(user.role_ids ?? []), ...(membership?.role_ids ?? [])]);
-  const roles = roleIds.map((roleId) => roleDefinition(bundle, roleId)).filter(Boolean);
+  if (!membership) return defaultAnonymousContext(bundle);
+  const roleIds = unique(membership.role_ids ?? user.role_ids ?? []);
+  const roles = roleIds.map((roleId) => roleDefinition(bundle, roleId)).filter(role => role && role.enabled !== false);
   const plan = planDefinition(bundle, membership?.plan_id ?? user.default_plan_id);
+  const denies = membership?.capability_denies ?? [];
   const capabilities = unique([
-    ...(plan?.capabilities ?? []),
     ...roles.flatMap((role) => role.capabilities ?? []),
     ...(membership?.capability_grants ?? [])
-  ]);
+  ]).flatMap(cap => cap === "*" && denies.length ? bundle.policy.capability_catalog : [cap]).filter(cap => !denies.includes(cap));
   const featureFlags = unique([
     ...(plan?.beta_features ?? []),
     ...(user.feature_overrides ?? []),
@@ -601,7 +607,7 @@ function buildProfile(bundle, user) {
     feature_flags: featureFlags,
     direct_execute_max_risk: directExecuteMaxRisk,
     project_allowlist: membership?.project_allowlist ?? [],
-    can_manage_access: roles.some((role) => role.can_manage_access === true),
+    can_manage_access: capabilities.includes("*") || capabilities.includes("access.manage"),
     workspace_id: workspaceId
   };
 }
@@ -663,7 +669,16 @@ export async function loadAccessCenter() {
     readJson(existsSync(runtimePaths.invites) ? runtimePaths.invites : examplePaths.invites, {})
   ]);
 
+  const administration = await readAdministration(accessDataRoot);
+  if (administration) {
+    Object.assign(users, administration.users);
+    Object.assign(memberships, administration.memberships);
+    policy.roles = administration.roles;
+  }
+  if (!administration) policy.roles = [...policy.roles, ...mediaPresetRoles.filter(role => !policy.roles.some(existing => existing.role_id === role.role_id))];
+  policy.capability_catalog = unique([...(policy.capability_catalog ?? []), ...mediaPermissions.map(p => p.id)]);
   const bundle = {
+    administration,
     policy,
     plans,
     state,
@@ -797,6 +812,7 @@ export async function createLocalSession(bundle, context, metadata = {}) {
     session_token: randomUUID(),
     workspace_id: context.workspace_id,
     user_id: context.user.user_id,
+    auth_version: context.user.auth_version ?? 0,
     auth_source: bundle.policy.auth_mode,
     created_at: now.toISOString(),
     expires_at: expiresAt.toISOString(),
@@ -831,6 +847,7 @@ export async function resolveSessionContext(bundle, options = {}) {
   const session = (data.sessions ?? []).find((item) => item.session_token === token) ?? null;
   if (!session) return allowDefaultUser ? resolveUserProfile(bundle, bundle.policy.default_console_user_id) : defaultAnonymousContext(bundle);
   const user = bundle.indexes.usersById.get(session.user_id) ?? null;
+  if ((session.auth_version ?? 0) !== (user?.auth_version ?? 0)) return defaultAnonymousContext(bundle);
   const context = buildProfile(bundle, user);
   return {
     ...context,
@@ -1175,7 +1192,7 @@ export async function changeOwnStudioPassword(bundle, input = {}) {
   const document = ensureUserDocument(bundle);
   const index = document.users.findIndex((item) => item.user_id === user.user_id);
   const salt = `anksen-${slugifySegment(user.username, "user")}-${Date.now().toString(36)}`;
-  document.users[index] = { ...document.users[index], password_hash: passwordHash(nextPassword, salt) };
+  document.users[index] = { ...document.users[index], password_hash: passwordHash(nextPassword, salt), ...(user.must_change_password ? {must_change_password:false} : {}) };
   await persistUsersDocument(document);
 
   const { data } = await readSessionStore(bundle);

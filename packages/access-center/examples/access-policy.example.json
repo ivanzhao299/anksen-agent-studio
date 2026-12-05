@@ -22,6 +22,7 @@
     "proposal.approve",
     "proposal.reject",
     "production.request",
+    "agent.manage",
     "agent.runtime.readonly",
     "agent.runtime.status",
     "access.manage",

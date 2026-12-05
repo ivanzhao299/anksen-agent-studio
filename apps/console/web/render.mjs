@@ -1,3 +1,4 @@
+import { renderAccessAdministration } from "./access-administration-page.mjs";
 import { compactPageHeading, surfaceStyles, surfaceEnhancements } from "./surface-system.mjs";
 import { renderMediaWorkbench } from "./media-workbench.mjs";
 import { consoleWebRoutes } from "./routes.mjs";
@@ -64,7 +65,7 @@ function nav(activeId, auth = {}, activeProjectId = "") {
     const active = route.id === activeId ? "active" : "";
     return `<a class="${active}" href="${routeHref(route.navPath, activeProjectId)}" title="${escapeHtml(route.label)}"><span class="nav-icon">${navIcon(route.id)}</span><span class="nav-label">${escapeHtml(route.label)}</span></a>`;
   }).join("");
-  return `<nav class="top-nav"><span class="nav-group-label">Business</span>${renderLinks(primaryIds)}<span class="nav-group-label">Intelligence</span>${renderLinks(["development","execution","portfolio","outcomes"])}<span class="nav-spacer"></span><span class="nav-group-label">System</span>${renderLinks(["capabilityApps","projects","actions","agentAdmin","credentials","account","config"])}</nav>`;
+  return `<nav class="top-nav"><span class="nav-group-label">Business</span>${renderLinks(primaryIds)}<span class="nav-group-label">Intelligence</span>${renderLinks(["development","execution","portfolio","outcomes"])}<span class="nav-spacer"></span><span class="nav-group-label">System</span>${renderLinks(["capabilityApps","projects","actions","agentAdmin","credentials","account","accessAdmin","config"])}</nav>`;
 }
 
 function metric(label, value) {
@@ -3945,6 +3946,7 @@ export async function renderConsolePage(pathname = "/", auth = null, options = {
     planning: () => pagePlanning(data),
     autopilot: () => pageAutopilot(data),
     actions: () => pageActions(data),
+    accessAdmin: () => renderAccessAdministration(),
     config: () => pageConfig(data),
     account: () => pageAccount(resolvedAuth),
     memory: () => pageMemory(data),

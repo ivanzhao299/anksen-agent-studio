@@ -11,6 +11,14 @@ html[data-theme] .ui-workspace .ui-field>label{margin:0 0 8px}
 html[data-theme] main .ui-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){box-sizing:border-box;width:100%;min-width:0;min-height:var(--ui-input-height,var(--ui-control-size));margin-top:var(--ui-field-gap);padding:10px 12px;border:1px solid var(--theme-border-strong);border-radius:10px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:16px;font-weight:400;line-height:1.5}
 html[data-theme] .ui-workspace textarea{--ui-input-height:128px;min-height:128px;resize:vertical}
 html[data-theme] .ui-workspace :is(input,textarea)::placeholder{color:var(--theme-text-soft);opacity:1}
+html[data-theme] .ui-workspace .ui-tabs.ui-tabs-compact{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+html[data-theme] .ui-workspace .ui-back{margin-bottom:16px}
+html[data-theme] .ui-workspace label.ui-choice{display:flex;align-items:center;gap:12px;min-height:44px;margin:0;font-size:14px;font-weight:500}
+html[data-theme] .ui-workspace label.ui-choice input{flex-shrink:0;margin:0}
+html[data-theme] .ui-workspace fieldset.ui-options{min-width:0;border:1px solid var(--theme-border);border-radius:12px;padding:16px;margin:0 0 20px}
+html[data-theme] .ui-workspace fieldset.ui-options legend{padding:0 8px}
+html[data-theme] .ui-workspace .ui-record-list button[aria-pressed=true]{border-color:var(--theme-accent);background:var(--theme-accent-soft)}
+html[data-theme] .ui-workspace .ui-toolbar h2{margin:0}
 html[data-theme] .ui-workspace input[type=checkbox]{width:20px;min-height:20px;accent-color:var(--theme-accent)}
 html[data-theme] .ui-workspace button{min-height:var(--ui-control-size);padding:10px 16px;border:1px solid var(--theme-border-strong);border-radius:10px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:14px;font-weight:600;line-height:1.5;cursor:pointer;transition:background-color .15s,border-color .15s}
 html[data-theme] .ui-workspace button:hover{background:var(--theme-surface-soft);border-color:var(--theme-text-soft)}
@@ -43,7 +51,7 @@ html[data-theme] .ui-workspace summary{min-height:44px;box-sizing:border-box;pad
 html[data-theme] .ui-workspace details[open]>summary{margin-bottom:12px}
 html[data-theme] .ui-workspace .ui-result{padding:20px;border:1px solid var(--theme-border);border-radius:12px;background:var(--theme-surface)}
 html[data-theme] .ui-workspace a{color:var(--theme-accent);text-underline-offset:3px}
-@media(max-width:600px){html[data-theme] .ui-workspace .ui-toolbar{gap:12px}html[data-theme] .ui-workspace .ui-project-field{width:100%}html[data-theme] .ui-workspace .ui-section{padding:16px;border-radius:12px}html[data-theme] .ui-workspace .ui-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}html[data-theme] .ui-workspace .ui-tabs button:last-child{grid-column:1/-1}html[data-theme] .ui-workspace .ui-action-bar>button{flex:1 1 100%}html[data-theme] .ui-workspace .ui-upload{padding:20px 16px}html[data-theme] .ui-workspace button.primary-action{width:100%}}
+@media(max-width:600px){html[data-theme] .ui-workspace .ui-toolbar{gap:12px}html[data-theme] .ui-workspace .ui-project-field{width:100%}html[data-theme] .ui-workspace .ui-section{padding:16px;border-radius:12px}html[data-theme] .ui-workspace .ui-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}html[data-theme] .ui-workspace .ui-tabs button:last-child{grid-column:auto}html[data-theme] .ui-workspace .ui-action-bar>button{flex:1 1 100%}html[data-theme] .ui-workspace .ui-upload{padding:20px 16px}html[data-theme] .ui-workspace button.primary-action{width:100%}}
 @media(prefers-reduced-motion:reduce){html[data-theme] .ui-workspace button{transition:none}}
 @media(forced-colors:active){html[data-theme] .ui-workspace .ui-tabs button.active{border:2px solid Highlight}html[data-theme] .ui-workspace :focus-visible{outline-color:Highlight}}
 `;

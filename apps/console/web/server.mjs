@@ -1,3 +1,4 @@
+import { handleAccessAdministration } from "./access-administration-http.mjs";
 import { handleMediaWorkbenchPublic, handleMediaWorkbenchWorker, projectResidentControlWithoutMedia } from "./media-workbench-http.mjs";
 import { execFileSync } from "node:child_process";
 import { MediaWorkbench } from "../../../packages/managed-capability-apps/lib/media-workbench.mjs";
@@ -93,6 +94,7 @@ assertRepositoryIdentity(repoRoot);
 const runningRelease = { sha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim(), startedAt: new Date().toISOString(), pid: process.pid };
 const assetsDir = join(webDir, "assets");
 const staticAssets = new Map([
+  ["/assets/access-administration.js", {path:join(assetsDir,"access-administration.js"),type:"text/javascript; charset=utf-8"}],
   ["/assets/anksen-logo.svg", { path: join(assetsDir, "anksen-logo.svg"), type: "image/svg+xml; charset=utf-8" }],
   ["/assets/media-workbench.js", { path: join(assetsDir, "media-workbench.js"), type: "text/javascript; charset=utf-8" }],
   ["/assets/business-work-execution.js", { path: join(assetsDir, "business-work-execution.js"), type: "text/javascript; charset=utf-8" }]
@@ -328,6 +330,11 @@ const server = createServer(async (request, response) => {
       });
       response.end();
       return;
+    }
+    if(await handleAccessAdministration({request,response,pathname,accessBundle,accessContext,sendJson,readJsonBody,requireSameOrigin,projectIds:mediaWorkbench.projectIds})) return;
+    if(accessContext.user?.must_change_password && !["/account","/api/access/security","/api/access/password","/api/access/logout","/api/access/session"].includes(pathname) && !pathname.startsWith("/assets/")) {
+      if(pathname.startsWith("/api/"))sendJson(response,403,{status:"PASSWORD_CHANGE_REQUIRED",reason:"请先在账户与安全中修改初始密码。"});
+      else {response.writeHead(303,{location:"/account"});response.end();}return;
     }
     const isAuthRoute = pathname === "/api/access/login" || pathname === "/api/access/register" || pathname === "/api/access/logout" || pathname === "/api/access/session";
     const actionRunMatch = pathname.match(/^\/api\/actions\/([^/]+)$/);

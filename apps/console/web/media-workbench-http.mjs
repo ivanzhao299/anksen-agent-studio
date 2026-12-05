@@ -1,3 +1,4 @@
+import { permits, mediaOperationPermission, mediaPermissions } from "../../../packages/access-center/lib/media-permissions.mjs";
 // Console retains authentication and session resolution; these handlers enforce media scope and object access.
 export async function handleMediaWorkbenchPublic({request,response,pathname,accessContext,mediaWorkbench,sendJson,sendCapabilityArtifact,requireSameOrigin,readJsonBody,readRawBody,evaluateConsoleRouteAccess}) {
     if(pathname.startsWith("/api/media-workbench/")) {
@@ -6,15 +7,15 @@ export async function handleMediaWorkbenchPublic({request,response,pathname,acce
         if(!["GET","HEAD"].includes(request.method)&&!requireSameOrigin(request)){sendJson(response,403,{status:"SAME_ORIGIN_REQUIRED"});return;}
         const match=pathname.match(/^\/api\/media-workbench\/projects\/([^/]+)(.*)$/);if(!match){sendJson(response,404,{status:"MEDIA_ROUTE_NOT_FOUND"});return;}
         const actor=mediaWorkbench.actor(accessContext,decodeURIComponent(match[1])),tail=match[2];
-        if(!["GET","HEAD"].includes(request.method)&&!accessContext.capabilities?.some(x=>["*","business.work.control","business.manage"].includes(x))){sendJson(response,403,{status:"MEDIA_WRITE_FORBIDDEN"});return;}
+        const requirePermission = cap => {if(!permits(accessContext,cap)) throw Object.assign(new Error("当前账号没有此影音操作权限。"),{status:403,code:"MEDIA_PERMISSION_DENIED"});};
         const artifact=tail.match(/^\/artifacts\/([^/]+)$/),chunk=tail.match(/^\/uploads\/([^/]+)\/chunks\/(\d+)$/),complete=tail.match(/^\/uploads\/([^/]+)\/complete$/),select=tail.match(/^\/runs\/([^/]+)\/select$/);
-        if(request.method==="GET"&&tail==="/state"){sendJson(response,200,await mediaWorkbench.dashboard(actor));return;}
-        if(["GET","HEAD"].includes(request.method)&&artifact){sendCapabilityArtifact(request,response,await mediaWorkbench.artifact(actor,artifact[1]));return;}
-        if(request.method==="POST"&&tail==="/uploads"){sendJson(response,201,await mediaWorkbench.initialize(actor,await readJsonBody(request)));return;}
-        if(request.method==="PUT"&&chunk){sendJson(response,200,await mediaWorkbench.chunk(actor,chunk[1],chunk[2],await readRawBody(request)));return;}
-        if(request.method==="POST"&&complete){sendJson(response,200,await mediaWorkbench.complete(actor,complete[1]));return;}
-        if(request.method==="POST"&&tail==="/runs"){sendJson(response,201,await mediaWorkbench.submit(actor,await readJsonBody(request)));return;}
-        if(request.method==="POST"&&select){sendJson(response,200,await mediaWorkbench.selected(actor,select[1],(await readJsonBody(request)).variant));return;}
+        if(request.method==="GET"&&tail==="/state"){sendJson(response,200,{...await mediaWorkbench.dashboard(actor), permissions:mediaPermissions.filter(p=>permits(accessContext,p.id)).map(p=>p.id)});return;}
+        if(["GET","HEAD"].includes(request.method)&&artifact){requirePermission("media.download");sendCapabilityArtifact(request,response,await mediaWorkbench.artifact(actor,artifact[1]));return;}
+        if(request.method==="POST"&&tail==="/uploads"){requirePermission("media.upload");sendJson(response,201,await mediaWorkbench.initialize(actor,await readJsonBody(request)));return;}
+        if(request.method==="PUT"&&chunk){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.chunk(actor,chunk[1],chunk[2],await readRawBody(request)));return;}
+        if(request.method==="POST"&&complete){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.complete(actor,complete[1]));return;}
+        if(request.method==="POST"&&tail==="/runs"){const body=await readJsonBody(request);requirePermission(mediaOperationPermission[body.operation]??"media.invalid");sendJson(response,201,await mediaWorkbench.submit(actor,body));return;}
+        if(request.method==="POST"&&select){requirePermission("media.voice.generate");sendJson(response,200,await mediaWorkbench.selected(actor,select[1],(await readJsonBody(request)).variant));return;}
         sendJson(response,404,{status:"MEDIA_ROUTE_NOT_FOUND"});return;
       }catch(error){sendJson(response,error.status??400,{status:error.code??"MEDIA_REQUEST_FAILED",reason:error.message});return;}
     }
