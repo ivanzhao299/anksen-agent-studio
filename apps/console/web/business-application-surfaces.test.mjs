@@ -38,9 +38,10 @@ test("application route permission fails closed for the wrong persona", async ()
     await renderConsolePage("/strategy", strategyUser),
     /战略执行平台/,
   );
-  const denied = await renderConsolePage("/finance", strategyUser);
-  assert.match(denied, /当前账号未开通此模块/);
-  assert.match(denied, /finance\.read/);
+  await assert.rejects(() => renderConsolePage("/finance", strategyUser), {
+    message: "PAGE_ACCESS_DENIED",
+    statusCode: 403,
+  });
 });
 test("strategy, HR and finance render domain-specific conventional forms", async () => {
   const strategy = await renderConsolePage("/strategy", owner),
