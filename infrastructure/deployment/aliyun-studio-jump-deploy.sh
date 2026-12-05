@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 077
 
-office_host="${ANKSEN_OFFICE_HOST:-192.168.2.204}"
+office_host="${ANKSEN_OFFICE_HOST:-10.66.66.2}"
 office_user="${ANKSEN_OFFICE_USER:-ubuntu}"
 office_key="${ANKSEN_OFFICE_KEY:-/root/.ssh/anksen-office-deploy}"
 office_repo="${ANKSEN_OFFICE_REPO:-/opt/anksen/agent-studio}"

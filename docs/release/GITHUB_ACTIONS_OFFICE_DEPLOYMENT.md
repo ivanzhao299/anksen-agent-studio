@@ -6,7 +6,9 @@ The same guarded deployment starts two isolated state services before restarting
 
 ## Route
 
-`GitHub Actions -> 123.57.220.65 -> WireGuard -> 192.168.2.204 -> /opt/anksen/agent-studio`
+`GitHub Actions -> 123.57.220.65 -> WireGuard -> 10.66.66.2 -> /opt/anksen/agent-studio`
+
+`10.66.66.2` is the Office 204 WireGuard address. The jump script defaults to this tunnel address so LAN subnet changes do not invalidate deployment. An explicit `ANKSEN_OFFICE_HOST` override remains supported for other environments.
 
 The runner only receives the dedicated Aliyun jump-host key. That key is bound to a forced command which accepts only `deploy <40-character commit SHA>`; it cannot open an interactive root shell. The office-server key remains on the jump host and is restricted to connections originating from `10.66.66.1`.
 
