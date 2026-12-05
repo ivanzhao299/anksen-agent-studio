@@ -2,6 +2,7 @@ import { mediaDesignedVoices, mediaVoicePresets } from './media-voice-presets.mj
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, copyFile, stat } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createCapabilityUploadStore } from './capability-upload-store.mjs';
 
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { code, status }); };
@@ -45,6 +46,16 @@ export class MediaWorkbench {
   blobPath(blob) { return resolve(this.root,'blobs',id(blob.id)+blob.extension); }
   async artifact(actor,blobId) {const s=await this.load(),b=this.own(s.blobs[id(blobId)],actor);return {path:this.blobPath(b),size:(await stat(this.blobPath(b))).size,contentType:outputTypes[b.extension]??'application/octet-stream'};}
   async device() { const d=await this.broker.dashboard(); const w=d.workers.find(x=>x.workerId===this.workerId && x.capabilities.includes('media.execute.v1'));return {online:Boolean(w&&w.heartbeatAgeMs<90000&&w.lifecycle?.status==='READY'),workerId:this.workerId,busy:Boolean(w?.activeTaskId)}; }
+  async voiceSample(voiceId) {
+    const preset=mediaVoicePresets.find(voice=>voice.id===voiceId);
+    if(!preset&&!mediaDesignedVoices.some(voice=>voice.id===voiceId))fail('MEDIA_VOICE_SAMPLE_NOT_FOUND',404);
+    const kokoro=preset?.source==='kokoro';
+    const file=kokoro?voiceId+'.wav':'samples/'+voiceId+'.mp3';
+    const path=fileURLToPath(new URL('../voice-references/'+file,import.meta.url));
+    const info=await stat(path,{throwIfNoEntry:false});
+    if(!info?.isFile())fail('MEDIA_VOICE_SAMPLE_NOT_FOUND',404);
+    return {path,size:info.size,contentType:kokoro?'audio/wav':'audio/mpeg'};
+  }
   async catalog(input) {
     if(!input || !Array.isArray(input.fields)||input.fields.length>100)fail('MEDIA_CATALOG_INVALID');
     // Do not project device paths, private local profiles or loading credentials onto the website.

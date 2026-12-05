@@ -19,6 +19,18 @@ test('media workbench replaces the factory surface as a first-class application'
  } finally {if(before===undefined)delete process.env.STUDIO_MEDIA_WORKBENCH_ENABLED;else process.env.STUDIO_MEDIA_WORKBENCH_ENABLED=before;}
 });
 
+test('dubbing retains project scope, puts audition and selection in one picker, and shows the current result by the form',async()=>{
+ const {renderMediaWorkbench}=await import('./media-workbench.mjs');
+ const one=renderMediaWorkbench(['jinhu-smart-park']);
+ assert.match(one,/金湖智慧园区<\/strong><input type="hidden" id="mw-project" value="jinhu-smart-park">/);
+ assert.doesNotMatch(one,/<select id="mw-project">/);
+ const multiple=renderMediaWorkbench(['jinhu-smart-park','studio']);
+ assert.match(multiple,/<select id="mw-project">/);
+ assert.match(multiple,/<option value="studio">studio<\/option>/);
+ assert.match(one,/<details id="mw-dub-voice-picker">[\s\S]*id="mw-dub-voice-list"[\s\S]*用文字设计音色/);
+ assert.match(one,/id="mw-dub-generate"[\s\S]*id="mw-dub-current"[\s\S]*<\/form>[\s\S]*id="mw-dub-history"/);
+});
+
 test('legacy bookmarks preserve project context and permissions stay compatible', async () => {
  const {consoleWebRoutes,mediaWorkbenchRedirect}=await import('./routes.mjs');
  const {evaluateConsoleRouteAccess}=await import('../../../packages/access-center/lib/access-center-utils.mjs');

@@ -11,6 +11,8 @@ export async function handleMediaWorkbenchPublic({request,response,pathname,acce
         const artifact=tail.match(/^\/artifacts\/([^/]+)$/),chunk=tail.match(/^\/uploads\/([^/]+)\/chunks\/(\d+)$/),complete=tail.match(/^\/uploads\/([^/]+)\/complete$/),select=tail.match(/^\/runs\/([^/]+)\/select$/);
         if(request.method==="GET"&&tail==="/state"){sendJson(response,200,{...await mediaWorkbench.dashboard(actor), permissions:mediaPermissions.filter(p=>permits(accessContext,p.id)).map(p=>p.id)});return;}
         if(["GET","HEAD"].includes(request.method)&&artifact){requirePermission("media.download");sendCapabilityArtifact(request,response,await mediaWorkbench.artifact(actor,artifact[1]));return;}
+        const sample=tail.match(/^\/voice-samples\/([^/]+)$/);
+        if(["GET","HEAD"].includes(request.method)&&sample){requirePermission("media.download");sendCapabilityArtifact(request,response,await mediaWorkbench.voiceSample(sample[1]));return;}
         if(request.method==="POST"&&tail==="/uploads"){requirePermission("media.upload");sendJson(response,201,await mediaWorkbench.initialize(actor,await readJsonBody(request)));return;}
         if(request.method==="PUT"&&chunk){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.chunk(actor,chunk[1],chunk[2],await readRawBody(request)));return;}
         if(request.method==="POST"&&complete){requirePermission("media.upload");sendJson(response,200,await mediaWorkbench.complete(actor,complete[1]));return;}
