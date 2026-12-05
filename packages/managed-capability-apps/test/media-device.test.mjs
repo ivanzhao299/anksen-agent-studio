@@ -89,3 +89,36 @@ test('preset export uses only curated IDs, persists journal and replays without 
  assert.equal((await d.execute(task)).referenceSeconds,1);await d.execute(task);assert.equal(exports,1);assert.equal((await d.state()).tasks[task.taskId].profile.id,'jinhu-male');
  await assert.rejects(d.execute({...task,taskId:'private',media:{operation:'profile',presetId:'uploaded-private'}}),/PRESET_UNAVAILABLE/);assert.equal(exports,1);
 });
+
+test('automatic dubbing uses Voice Design, applies speed and exports separate dry and mixed tracks', {skip:!HAS_NATIVE_TOOLS},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'media-dub-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const device=new MediaDevice({baseUrl:'http://127.0.0.1:9999',token:'fixture',projectIds:['studio'],root,ffprobe:TEST_FFPROBE,ffmpeg:TEST_FFMPEG});
+  let submitted=0;
+  const outputs=new Map();
+  device.local=async(path,body)=>{
+    if(path==='/api/v1/voice/jobs'){
+      assert.equal(body.parameters.mode,'zero_shot');
+      assert.equal(body.style,'沉稳男声');
+      submitted++;
+      return {id:'dub-1'};
+    }
+    if(path==='/api/v1/voice/jobs/dub-1')return {status:'success',audio:'/voice-media/dub.wav'};
+    if(path==='/voice-media/dub.wav')return wav();
+    throw Error('Unexpected device path '+path);
+  };
+  device.api=async()=>({});
+  device.input=async(_task,id)=>{assert.equal(id,'owned-music');return wav();};
+  device.output=async(_task,bytes,name)=>{outputs.set(name,bytes);return {id:name};};
+  const task={taskId:'dub-test',lease:{token:'test',fencingToken:1},media:{
+    operation:'dub',voiceKind:'designed',text:'配音样本',style:'沉稳男声',speed:1.25,voiceDb:0,
+    musicDb:-18,musicBlobId:'owned-music'
+  }};
+  const result=await device.execute(task);
+  assert.ok(result.duration>.75&&result.duration<.86);
+  const mix=await device.probe(outputs.get(result.mixedBlobId),'test-mix.wav');
+  assert.ok(Math.abs(mix.duration-result.duration)<.03);
+  assert.notDeepEqual(outputs.get(result.blobId),outputs.get(result.mixedBlobId));
+  assert.deepEqual(await device.execute(task),result);
+  assert.equal(submitted,1);
+});

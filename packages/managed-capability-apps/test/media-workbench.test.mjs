@@ -65,3 +65,33 @@ test('curated presets are persistent, owner scoped, idempotent and never expose 
  const voice=await reload.submit(a,{operation:'voice',requestId:'from-preset',profileId:first.taskId,text:'预设配音'});assert.ok(voice.taskId);
  await assert.rejects(reload.submit(b,{operation:'voice',requestId:'foreign',profileId:first.taskId,text:'禁止读取'}),/NOT_FOUND/);
 });
+
+test('dubbing validates its curated voice and numeric controls and fences backing music by owner',async t=>{
+  const {m,a,b,broker}=await setup(t);
+  const dub={operation:'dub',requestId:'dub',text:'欢迎来到金湖园区。',voiceKind:'designed',voiceId:'documentary-male'};
+  await assert.rejects(m.submit(a,dub),/CAPABILITY_UNAVAILABLE/);
+  await m.catalog({fields:[],operations:['dub','music'],presets:[{id:'jinhu-male'}]});
+  await assert.rejects(m.submit(a,{...dub,voiceId:'private-voice'}),/VOICE_INVALID/);
+  await assert.rejects(m.submit(a,{...dub,speed:'1'}),/LEVEL_INVALID/);
+  const music=await m.submit(b,{operation:'music',requestId:'bob-music',caption:'Piano',seconds:10});
+  await assert.rejects(m.submit(a,{...dub,musicTaskId:music.taskId}),/NOT_FOUND/);
+  await assert.rejects(m.submit(b,{...dub,musicTaskId:music.taskId}),/NOT_READY/);
+  const row=await m.submit(a,dub);
+  const first=await broker.claim('mac-media-1');
+  await broker.complete('mac-media-1',first.taskId,{leaseToken:first.lease.token,fencingToken:first.lease.fencingToken,status:'FAILED'});
+  const task=await broker.claim('mac-media-1');
+  assert.equal(task.taskId,row.taskId);
+  assert.match(task.media.style,/纪录片/);
+  assert.equal(task.media.musicBlobId,null);
+  assert.equal((await m.dashboard(a)).designedVoices.length,8);
+  assert.equal((await m.dashboard(a)).designedVoices[0].direction,undefined);
+  await broker.complete('mac-media-1',task.taskId,{leaseToken:task.lease.token,fencingToken:task.lease.fencingToken,status:'FAILED'});
+  const custom={...dub,requestId:'custom-preview',voiceKind:'custom',voiceId:'custom',preview:true};
+  await assert.rejects(m.submit(a,{...custom,style:'  '}),/DESCRIPTION_INVALID/);
+  await assert.rejects(m.submit(a,{...custom,style:'低'.repeat(101)}),/DESCRIPTION_INVALID/);
+  await m.submit(a,{...custom,style:' 中低音女声，清晰普通话 '});
+  const preview=await broker.claim('mac-media-1');
+  assert.equal(preview.media.style,'中低音女声，清晰普通话');
+  assert.equal(preview.media.profileTaskId,null);
+  assert.equal(preview.media.preview,true);
+});

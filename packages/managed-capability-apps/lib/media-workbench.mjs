@@ -1,4 +1,4 @@
-import { mediaVoicePresets } from './media-voice-presets.mjs';
+import { mediaDesignedVoices, mediaVoicePresets } from './media-voice-presets.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, copyFile, stat } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -8,7 +8,7 @@ const fail = (code, status = 400) => { throw Object.assign(new Error(code), { co
 const id = value => { if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(String(value ?? ''))) fail('MEDIA_ID_INVALID'); return String(value); };
 const digest = value => createHash('sha256').update(value).digest('hex');
 const types = { '.m4a':'audio/mp4','.flac':'audio/flac','.ogg':'audio/ogg','.aac':'audio/aac','.aiff':'audio/aiff','.aif':'audio/aiff','.mkv':'video/x-matroska','.m4v':'video/mp4','.mp3':'audio/mpeg','.wav':'audio/wav','.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp' };
-const operations = new Set(['separate','profile','voice','video','transcribe','music']);
+const operations = new Set(['separate','profile','voice','dub','video','transcribe','music']);
 const outputTypes = {...types, '.json':'application/json; charset=utf-8', '.srt':'application/x-subrip; charset=utf-8'};
 const clone = value => structuredClone(value);
 
@@ -54,7 +54,7 @@ export class MediaWorkbench {
   async dashboard(actor) {
     const s=await this.load(),d=await this.broker.dashboard(),runs=Object.values(s.runs).filter(x=>x.owner===this.key(actor));
     const items=runs.map(row=>{const task=d.tasks.find(t=>t.taskId===row.taskId),rawResult=task?.result?.evidence?.media??null,result=rawResult?.variants?{...rawResult,variants:rawResult.variants.filter(v=>v.status!=='FAILED'),failedVariants:rawResult.variants.filter(v=>v.status==='FAILED')}:rawResult;return {...row,status:task?.status??'QUEUED',stage:task?.status==='LEASED'?task.progressStage:null,result,error:task?.status==='FAILED'?task.result?.summary:null};});
-    return {device:await this.device(),catalog:s.catalog,items,preference:s.preferences[this.key(actor)]??null};
+    return {device:await this.device(),catalog:s.catalog,designedVoices:s.catalog?.operations?.includes('dub')?mediaDesignedVoices.map(({id,name})=>({id,name})):[],items,preference:s.preferences[this.key(actor)]??null};
   }
   async submit(actor,input) {
     if(!operations.has(input.operation))fail('MEDIA_OPERATION_INVALID');
@@ -63,7 +63,7 @@ export class MediaWorkbench {
       if(s.runs[taskId])return clone(s.runs[taskId]);
       if(input.operation==='profile'&&input.presetId){
         const tasks=(await this.broker.dashboard()).tasks;
-        const existing=Object.values(s.runs).find(r=>r.owner===owner&&r.presetId===input.presetId&&tasks.some(t=>t.taskId===r.taskId&&['QUEUED','LEASED','SUCCEEDED'].includes(t.status)));
+        const existing=Object.values(s.runs).find(r=>r.owner===owner&&r.operation==='profile'&&r.presetId===input.presetId&&tasks.some(t=>t.taskId===r.taskId&&['QUEUED','LEASED','SUCCEEDED'].includes(t.status)));
         if(existing)return clone(existing);
       }
       if(!(await this.device()).online)fail('MEDIA_DEVICE_OFFLINE',503);
@@ -88,6 +88,47 @@ export class MediaWorkbench {
         delete p.prompt_profile_task;const profileTaskId=p.mode==='zero_shot'?null:profile(input.profileId);if(p.prompt_profile)p.prompt_profile_task=profile(p.prompt_profile);delete p.prompt_profile;
         spec={...spec,text:input.text,style:String(input.style??'').slice(0,200),profileTaskId,pair:input.pair===true};
       }
+      if(input.operation==='dub') {
+        if(!s.catalog?.operations?.includes('dub'))fail('MEDIA_CAPABILITY_UNAVAILABLE',503);
+        const {voiceKind,voiceId,speed=1,voiceDb=0,musicDb=-18}=input;
+        const preview=input.preview===true;
+        const text=preview?'欢迎来到金湖园区。让创意落地，让每一份努力被听见。':String(input.text??'').trim();
+        if(!text||text.length>2000)fail('MEDIA_TEXT_INVALID');
+        if(!Number.isFinite(speed)||speed<.75||speed>1.25||!Number.isFinite(voiceDb)||voiceDb< -12||voiceDb>6||
+          !Number.isFinite(musicDb)||musicDb< -36||musicDb> -6)fail('MEDIA_DUB_LEVEL_INVALID');
+        const tasks=(await this.broker.dashboard()).tasks;
+        const readyRun=(runId,operation)=>{
+          const row=this.own(s.runs[id(runId)],actor),task=tasks.find(t=>t.taskId===row.taskId);
+          if(row.operation!==operation||task?.status!=='SUCCEEDED')fail('MEDIA_DUB_SOURCE_NOT_READY',409);
+          return task.result?.evidence?.media;
+        };
+        let direction='',profileTaskId=null,presetId=null,voiceName;
+        const custom=voiceKind==='custom'&&voiceId==='custom';
+        const description=typeof input.style==='string'?input.style.trim():'';
+        if(custom){
+          if(!description||description.length>100)fail('MEDIA_DUB_DESCRIPTION_INVALID');
+          voiceName='自定义音色';
+        }else if(voiceKind==='designed'){
+          const voice=mediaDesignedVoices.find(v=>v.id===voiceId);
+          if(!voice)fail('MEDIA_DUB_VOICE_INVALID');
+          ({direction,name:voiceName}=voice);
+        }else if(voiceKind==='preset'){
+          const preset=s.catalog.presets?.find(v=>v.id===voiceId);
+          if(!preset)fail('MEDIA_PRESET_UNAVAILABLE');
+          ({id:presetId,name:voiceName}=preset);
+        }else if(voiceKind==='profile'){
+          if(!readyRun(voiceId,'profile')?.previewBlobId)fail('MEDIA_DUB_VOICE_INVALID');
+          profileTaskId=voiceId;voiceName=s.runs[voiceId].name;
+        }else fail('MEDIA_DUB_VOICE_INVALID');
+        let musicBlobId=null;
+        if(!preview&&input.musicTaskId){
+          musicBlobId=getBlob(readyRun(input.musicTaskId,'music')?.blobId);
+          if(s.blobs[musicBlobId].extension!=='.wav')fail('MEDIA_DUB_MUSIC_INVALID');
+        }
+        const style=custom?description:[direction,preview?'':description.slice(0,100)].filter(Boolean).join('。');
+        spec={operation:'dub',text,style,voiceId,voiceKind,profileTaskId,presetId,preview,speed:preview?1:speed,
+          voiceDb:preview?0:voiceDb,musicDb,musicBlobId,name:(preview?'音色试听 · ':'配音 · ')+voiceName};
+      }
       if(['transcribe','music'].includes(input.operation)&&!s.catalog?.operations?.includes(input.operation))fail('MEDIA_CAPABILITY_UNAVAILABLE',503);
       if(input.operation==='transcribe') {
         const b=getBlob(input.blobId);if(!types[s.blobs[b].extension]?.startsWith('audio/'))fail('MEDIA_TRANSCRIPTION_REQUIRES_AUDIO');
@@ -103,7 +144,7 @@ export class MediaWorkbench {
         if(!['text','image'].includes(input.mode)||!['1024x576','608x352','576x1024'].includes(input.size)||![56,124,243].includes(input.frames))fail('MEDIA_VIDEO_PARAMETERS_INVALID');
         spec={...spec,prompt:input.prompt,sound:String(input.sound??'').slice(0,2000),mode:input.mode,size:input.size,frames:input.frames,seed:input.seed??-1};if(input.mode==='image')spec.blobId=getBlob(input.blobId);
       }
-      const row={taskId,owner,...(spec.presetId?{presetId:spec.presetId}:{}),operation:input.operation,name:String(spec.name??input.name??input.title??'').slice(0,80),createdAt:this.clock().toISOString(),assets};
+      const row={taskId,owner,...(spec.presetId?{presetId:spec.presetId}:{}),...(input.operation==='dub'?{voiceId:spec.voiceId,voiceKind:spec.voiceKind,preview:spec.preview}:{}),operation:input.operation,name:String(spec.name??input.name??input.title??'').slice(0,80),createdAt:this.clock().toISOString(),assets};
       // Store a deterministic task reference before enqueue; retry resumes the same broker task.
       await this.broker.enqueue({taskId,projectId:actor.projectId,goal:`影音工作台：${input.operation}`,kind:'MEDIA',mode:'GOVERNED_WRITE',approved:true,media:{...spec,owner,assets},requiredWorkerId:this.workerId},{userId:actor.userId});
       s.runs[taskId]=row;return clone(row);
@@ -120,6 +161,12 @@ export class MediaWorkbench {
     else if(t.media.operation==='voice'){
       if(r.profileId!==t.media.profileTaskId||r.style!==t.media.style||!Array.isArray(r.variants)||r.variants.length!==(t.media.pair?2:1))fail('MEDIA_VARIANTS_INVALID');
       let success=0;for(const [i,v]of r.variants.entries()){if(v.variant!==(i?'B':'A'))fail('MEDIA_VARIANT_INVALID');if(v.status==='FAILED'){if(typeof v.error!=='string'||v.blobId)fail('MEDIA_VARIANT_INVALID');continue;}if(v.status&&v.status!=='SUCCEEDED'||!Number.isInteger(v.parameters?.seed)||!Number.isFinite(v.duration)||v.duration<=0)fail('MEDIA_VARIANT_INVALID');artifact(v.blobId);success++;}if(!success||Boolean(r.partial)!==r.variants.some(v=>v.status==='FAILED'))fail('MEDIA_VARIANTS_INVALID');
+    }else if(t.media.operation==='dub') {
+      artifact(r.blobId);
+      if(r.mixedBlobId)artifact(r.mixedBlobId);
+      if((Boolean(t.media.musicBlobId)!==Boolean(r.mixedBlobId))||r.blobId===r.mixedBlobId||
+        s.blobs[r.blobId].extension!=='.wav'||(r.mixedBlobId&&s.blobs[r.mixedBlobId].extension!=='.wav')||
+        !Number.isFinite(r.duration)||r.duration<=0)fail('MEDIA_DUB_RESULT_INVALID');
     }else if(t.media.operation==='transcribe') {
       artifact(r.jsonBlobId);artifact(r.srtBlobId);
       if(s.blobs[r.jsonBlobId].extension!=='.json'||s.blobs[r.srtBlobId].extension!=='.srt'||typeof r.text!=='string'||r.text.length>200000||!Number.isInteger(r.wordCount)||r.wordCount<1)fail('MEDIA_TRANSCRIPTION_RESULT_INVALID');

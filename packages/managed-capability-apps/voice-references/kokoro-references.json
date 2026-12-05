@@ -1,0 +1,101 @@
+{
+  "script": "清晨，阳光洒在湖面上。沿着步道慢慢走，一阵微风带来花草的清香。",
+  "references": [
+    {
+      "id": "kokoro-zf-001",
+      "label": "普通话女声 01",
+      "sid": 3,
+      "upstream": "zf_001",
+      "seconds": 6.588,
+      "sha256": "614f7c346b8a480726f2961806c971ed27bbb688220938b4534a6b64d213cebc"
+    },
+    {
+      "id": "kokoro-zf-006",
+      "label": "普通话女声 02",
+      "sid": 8,
+      "upstream": "zf_006",
+      "seconds": 7.848,
+      "sha256": "f749569db66e0b3bc2d2218460fd3f392848096c67ad6c2e03250b4ce56cbfdb"
+    },
+    {
+      "id": "kokoro-zf-024",
+      "label": "普通话女声 03",
+      "sid": 17,
+      "upstream": "zf_024",
+      "seconds": 7.88,
+      "sha256": "8fc58e6572f353f4b452b611c5e3e2771cc833ae622c29c42aa0dc7730370e72"
+    },
+    {
+      "id": "kokoro-zf-048",
+      "label": "普通话女声 04",
+      "sid": 31,
+      "upstream": "zf_048",
+      "seconds": 9.248,
+      "sha256": "01dba76859ad379b58e54ba0c3c153760d7cba5029aa1562388549b8fd7c3a2a"
+    },
+    {
+      "id": "kokoro-zf-077",
+      "label": "普通话女声 05",
+      "sid": 44,
+      "upstream": "zf_077",
+      "seconds": 7.328,
+      "sha256": "eb01115cde1fad31138f20d70c5368d441c5d67450c96fb1b595ce2ebdbb50ac"
+    },
+    {
+      "id": "kokoro-zf-093",
+      "label": "普通话女声 06",
+      "sid": 55,
+      "upstream": "zf_093",
+      "seconds": 7.66,
+      "sha256": "4171cf8c41a7d78b096a867461ba4c73bc2e77a50adfb56bc180950d216f61d6"
+    },
+    {
+      "id": "kokoro-zm-009",
+      "label": "普通话男声 01",
+      "sid": 58,
+      "upstream": "zm_009",
+      "seconds": 6.785,
+      "sha256": "1ef07300817ff453f654a7280df7b51d94394ea451223244a40461c02bc3cf9f"
+    },
+    {
+      "id": "kokoro-zm-014",
+      "label": "普通话男声 02",
+      "sid": 63,
+      "upstream": "zm_014",
+      "seconds": 7.549,
+      "sha256": "5e4b45d930a22f3307c5fc4b7d15be53fb9c2a71568b26ca7035d8c5e0977be1"
+    },
+    {
+      "id": "kokoro-zm-025",
+      "label": "普通话男声 03",
+      "sid": 67,
+      "upstream": "zm_025",
+      "seconds": 7.104,
+      "sha256": "f0c0b5567613211f0880d4b025ed84a5ca026114caab385bd0712a705c81a76e"
+    },
+    {
+      "id": "kokoro-zm-033",
+      "label": "普通话男声 04",
+      "sid": 71,
+      "upstream": "zm_033",
+      "seconds": 7.257,
+      "sha256": "f02fc9f817546e85a682e3765e4cf76432b48fded7685e052b3fd39378cf91cf"
+    },
+    {
+      "id": "kokoro-zm-034",
+      "label": "普通话男声 05",
+      "sid": 72,
+      "upstream": "zm_034",
+      "seconds": 7.642,
+      "sha256": "2dc582e6d65a0045ec54aa05698902b9de8cc10c5b1f702dee546589bfc50dd8"
+    },
+    {
+      "id": "kokoro-zm-035",
+      "label": "普通话男声 06",
+      "sid": 73,
+      "upstream": "zm_035",
+      "seconds": 8.631,
+      "sha256": "06e71ea0fb148cd316dfb25e2a32e155cc31b6b5e186c26e3b7ec4a051423606"
+    }
+  ]
+}

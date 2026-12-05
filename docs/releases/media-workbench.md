@@ -68,3 +68,13 @@ JSON 和 SRT 仅作为受租约、fencing 与任务归属限制的 Worker 输出
 四类真实任务全部成功：H3视频608×352/24fps/2.333333秒、有音轨（引擎95.9秒）；参考模式克隆WAV4.16秒（引擎21.31秒）；以上新配音转写18个词级时间戳并生成JSON/SRT（端到端5.6秒）；ACE-Step配乐WAV10秒（端到端24.071秒）。浏览器实际播放三种媒体无错误，SRT真实下载与保存产物哈希一致，三种媒体全量解码通过。识别将“开启”写成“开起”，正式字幕需校对，不把链路成功等同于逐字准确或艺术质量验收。
 
 28项相关回归测试、Console类型检查及33页构建通过；git diff --check通过。仓库lint命令报告未启用ESLint，未将其作为完整lint证明。1440px桌面和390px手机实际页面无横向溢出，控件/文件选择44px，输入16px，键盘Tab组件导航通过；独立界面复核 disposition: ship，普通扩展继续保留现有设计规范。此结果仅属于候选本机验收，未提交或发布本次功能，也不替换生产运行版本。
+
+## 自动配音候选
+
+自动配音位于声音克隆前。支持文案、语气、语速、人声音量以及当前用户在当前项目内生成的背景音乐。混音时自动降低讲话段的背景音量。纯人声和配乐版分别保存为 WAV。试听、生成和音色管理沿用现有项目范围与影音权限。
+
+音色包含四个园区预设、八个 VoxCPM2 Voice Design 合成音色和十二个 Kokoro 普通话参考音色，并兼容用户保存的音色。Kokoro 参考 WAV 由 [Kokoro v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 合成，使用 [sherpa-onnx 官方模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2)。制造工具版本 2.0.3，模型包 SHA-256 为 `b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed`。随包保留 Apache 2.0 授权、上游音色 ID、共同朗读稿、时长和 WAV 哈希。运行时由 VoxCPM2 使用这些片段作参考，不安装 Kokoro 或 Python 推理环境。
+
+正式发布时，Console 与 Mac Worker 必须随同一个版本更新。Worker 仅在可运行 FFmpeg 时注册自动配音，并仅上报实际存在的参考文件。Worker 分发包需包含 `packages/managed-capability-apps/voice-references/` 全目录；发布前校验清单。回退时保留媒体数据和 Worker journal。
+
+- 选择「自定义音色描述」可用文字设计新音色。试听和正式生成都使用当前描述，最多 100 字。切换音色或编辑描述后，页面清除之前的自定义试听。
