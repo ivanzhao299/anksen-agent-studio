@@ -9830,17 +9830,18 @@ async function consoleSmoke(args) {
     "申请加入"
   ].every((text) => unauthHtml.includes(text));
   const authLoginPresent = [
-    "Welcome back",
     "登录工作台",
-    "用户名",
-    "密码",
-    "仅限已授权账号",
-    "理解目标",
-    "组织工作流",
-    "调用 Agent",
-    "验证交付"
+    'id="auth-login-form"',
+    'id="auth-username"',
+    'id="auth-password"',
+    'type="password"',
+    'autocomplete="current-password"',
+    'id="auth-status"',
+    'aria-live="polite"'
   ].every((text) => unauthLoginHtml.includes(text));
-  const authGatePresent = authEntryPresent && authLoginPresent;
+  const authGatePresent = authEntryPresent && authLoginPresent
+    && !unauthHtml.includes('data-workstation="personal-ai"')
+    && !unauthLoginHtml.includes('data-workstation="personal-ai"');
   const safetyPass = data.safety.external_calls === "disabled"
     && data.safety.credential_values === "not_read"
     && data.safety.managed_project_writes === "disabled"
