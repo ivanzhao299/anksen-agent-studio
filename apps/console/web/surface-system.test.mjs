@@ -11,6 +11,10 @@ test('page heading promotion preserves actions and detail dialog titles',()=>{
   assert.match(result.content,/<button id="create">新建<\/button>/);
   assert.match(result.content,/<dialog><h2>业务详情<\/h2><\/dialog>/);
   assert.doesNotMatch(result.content,/<h2>财务平台/);
+  const media=compactPageHeading('<div class="mw-head ui-toolbar"><div><h1>影音工作台</h1></div><label>所属项目<select></select></label></div>','影音');
+  assert.equal(media.title,'影音工作台');
+  assert.doesNotMatch(media.content,/<h1>/);
+  assert.match(media.content,/<select>/);
 });
 
 test('business and settings pages have one main heading and retain operational controls',async()=>{

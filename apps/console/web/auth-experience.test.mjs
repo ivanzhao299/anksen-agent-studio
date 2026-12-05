@@ -23,3 +23,20 @@ test("login and registration use the theme-native workstation access experience"
   assert.match(login, /aria-busy/);
   assert.match(register, /申请加入工作台/);
 });
+
+
+test("anonymous domain entry shows credentials immediately and retains access requests", async () => {
+  for (const path of ["/", "/login", "/media"]) {
+    const html = await renderConsolePage(path, { authenticated: false });
+    assert.match(html, /id="auth-login-form"/);
+    assert.match(html, /autocomplete="username"/);
+    assert.match(html, /autocomplete="current-password"/);
+    assert.match(html, /href="\/register">申请加入/);
+    assert.doesNotMatch(html, /class="auth-shell auth-entry-shell"|class="auth-path-actions"/);
+  }
+  const request = await renderConsolePage("/register", { authenticated: false });
+  assert.match(request, /id="auth-register-form"/);
+  assert.doesNotMatch(request, /id="auth-login-form"/);
+  const authenticated = await renderConsolePage("/", { authenticated: true, user: { user_id: "fixture-owner" }, capabilities: ["*"], project_allowlist: ["*"] });
+  assert.doesNotMatch(authenticated, /id="auth-login-form"|id="auth-register-form"/);
+});

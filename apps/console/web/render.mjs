@@ -292,20 +292,6 @@ function authVisualPanel() {
   </div>`;
 }
 
-function accessEntryPage(_data) {
-  return `<section class="auth-shell auth-entry-shell">
-    <div class="auth-side entry-side">
-
-      <h2>统一 AI 工作台</h2>
-
-      <div class="auth-path-actions">
-        <a class="primary-action auth-link-button" href="/login">登录</a>
-        <a class="link-button auth-link-button" href="/register">申请加入</a>
-      </div>
-    </div>
-  </section>`;
-}
-
 function accessLoginPage(_data) {
   return `<section class="auth-shell">
     <div class="auth-side">
@@ -1633,13 +1619,11 @@ function shell(content, activeId, model, data, auth = {}) {
   const route = consoleWebRoutes.find((item) => item.id === activeId) ?? consoleWebRoutes[0];
   const gated = data.access?.summary?.allow_anonymous_console_read !== true && !auth.authenticated;
   const forbidden = !gated && !evaluateConsoleRouteAccess(route.id, auth).allowed;
-  const authView = data.authView ?? "entry";
+  const authView = data.authView ?? "login";
   const authRoute = data.authRoute === true;
-  const gatedPage = authView === "login"
-    ? accessLoginPage(data)
-    : authView === "register"
-      ? accessRegisterPage(data)
-      : accessEntryPage(data);
+  const gatedPage = authView === "register"
+    ? accessRegisterPage(data)
+    : accessLoginPage(data);
   const useAuthLayout = gated || authRoute;
   const pageSurface = compactPageHeading(content, route.label);
   const mainContent = useAuthLayout ? gatedPage : (forbidden ? routeForbiddenPage(route, auth) : pageSurface.content);
@@ -3928,7 +3912,7 @@ export async function renderConsolePage(pathname = "/", auth = null, options = {
   const data = await loadConsoleLocalData(options);
   const resolvedAuth = normalizeRenderAuth(auth, data);
   data.renderAuth = resolvedAuth;
-  data.authView = pathname === "/login" ? "login" : pathname === "/register" ? "register" : "entry";
+  data.authView = pathname === "/register" ? "register" : "login";
   data.authRoute = pathname === "/login" || pathname === "/register";
   const model = await buildConsoleDashboardModel(options);
   const gated = data.access?.summary?.allow_anonymous_console_read !== true && !resolvedAuth.authenticated;

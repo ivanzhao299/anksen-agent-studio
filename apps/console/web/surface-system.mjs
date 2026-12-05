@@ -1,8 +1,9 @@
+import { controlStyles } from "./control-system.mjs";
 // Shared refinement layer: retain Studio theme tokens and all page actions.
 export function compactPageHeading(content, label) {
   let title = label;
   // Only the first page-level hero is promoted; dialog/section headings stay intact.
-  const match = content.match(/<(?:section|div) class="(?:product-hero|hero|mw-head|agent-admin-hero|projects-hero|project-connect-hero|project-launcher-hero)"[^>]*>[\s\S]*?<h[12]>([^<]+)<\/h[12]>/);
+  const match = content.match(/<(?:section|div) class="(?:product-hero|hero|mw-head|agent-admin-hero|projects-hero|project-connect-hero|project-launcher-hero)(?: [^"\n]*)?"[^>]*>[\s\S]*?<h[12]>([^<]+)<\/h[12]>/);
   if (match) {
     title = match[1];
     content = content.replace(match[0], match[0].replace(/<h[12]>[^<]+<\/h[12]>/, ''));
@@ -100,6 +101,7 @@ html[data-theme] .mw-help > summary { min-height:44px; padding:10px 0; cursor:po
   html[data-theme] .mw .mw-tabs { gap:8px 20px; }
 }
 @media(prefers-reduced-motion:reduce) { html[data-theme] *,html[data-theme] *::before,html[data-theme] *::after { scroll-behavior:auto!important; animation:none!important; transition:none!important; } }
+${controlStyles}
 `;
 
 export function surfaceEnhancements() {
