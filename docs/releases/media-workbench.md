@@ -11,9 +11,9 @@ organization/workspace/project/user。原文件、人声、参考片段、生成
 
 Mac 执行器使用既有 ResidentWorkerBroker 的任务、租约、fencing 和结果回调；仅指定 worker
 领取 MEDIA 类型，不领取 Codex 任务，原 Codex Worker 不领取媒体任务。没有第二个 Studio
-任务状态机。执行器把固定操作交给既有 loopback 8189 管理的本地应用，不开放本机端口。
-本地应用仍负责已有模型资源互斥。worker 日志不记录音频、正文、凭据或私有路径。
-同一媒体执行器只能启动一个进程，本地 journal 关联已提交请求，网络恢复不重复推理。
+任务状态机。执行器把视频、克隆与人声提取交给既有 loopback 8189；转写与配乐接入 loopback 7868 的现有 Gradio API，不新增公网引擎入口。
+Studio 的指定媒体 Worker 串行领取任务；8189 继续负责其视频和声音资源互斥。worker 日志不记录音频、正文、凭据或私有路径。
+同一媒体执行器只能启动一个进程，本地 journal 关联已提交请求。7868 的 event_id 在提交后持久化；提交响应丢失时拒绝自动重提，避免重复生成。Gradio 事件已消费但回传未完成时需要人工核对本机产物，不保证跨服务重启后自动恢复。
 
 Mac 配置（0600）默认 `~/.anksen-agent-studio/media-device.json`：
 baseUrl, workerId, projectIds, tokenFile（引用既有 resident worker 凭据文件）, stateRoot。
@@ -39,3 +39,28 @@ Console，隐藏新入口并拒绝新请求。停止独立媒体执行器前先�
 ComfyUI 队列。保留 runtime/global/access-users.json、素材和所有既有业务数据。
 需要回退应用源码时明确指定上一个已验证 SHA，并在发布锁内切换、构建和重启；不运行
 reset --hard、clean 或数据库回滚。新增元数据不删除，旧代码可以忽略它。
+
+
+## 四项能力整合候选
+
+同一 `/video/workbench` 提供声音克隆、视频生成、转写与字幕、配乐生成；音色、产物和任务历史继续按用户及项目隔离。
+
+- 视频沿用 H3：608×352 / 1024×576 / 576×1024，56 / 124 / 243 帧，24fps，保留原生音轨。
+- 克隆沿用 VoxCPM2 参考音色、A/B 试听和完整参数复用；不导入本机私人音色目录。
+- 转写接受最多 20MB 的音频，使用本机 MLX Whisper，返回识别文字、带词级时间戳的 JSON、分段 SRT 字幕。没有带时间戳的人声时明确失败。
+- 配乐使用本机 ACE-Step 生成纯音乐，描述最多 2000 字，时长为 10–240 秒整数，返回可试听、下载的 WAV。
+
+Worker 从 `GET http://127.0.0.1:7868/config` 探测 `asr` / `music` API，再通过既有媒体 catalog 声明能力。旧 Worker 不声明新操作，页面禁用对应提交，服务端也拒绝新任务。
+7868 固定走 `/gradio_api/upload`、`/gradio_api/call/asr`、`/gradio_api/call/music` 与完成事件流；结果仅从固定 loopback 文件接口读取，不跟随返回 URL，也不把本机路径投影给浏览器。
+JSON 和 SRT 仅作为受租约、fencing 与任务归属限制的 Worker 输出，用户上传类型不扩大。
+
+转写和配乐开始前等待 8189 的视频队列及声音忙碌状态清空。通过 Studio 提交的四类任务由同一 Worker 顺序处理。直接从旧 7868、ComfyUI 或其他客户端提交的重任务不属于 Studio 调度，使用期间应避免并发操作这些入口；本候选不修改这些既有服务或清理其队列。
+
+本候选验证使用独立 loopback 4318 预览和独立验收数据，复用实际 HTTP 媒体处理器、ResidentWorkerBroker、MediaDevice 与真实本机引擎；不连接生产数据库，不替换常驻 Worker，不启动生产发布。正式启用需要同时更新 Console 和媒体 Worker，更新前等待当前任务结束并保留 journal。
+
+
+### 2026-12-05 候选实测
+
+四类真实任务全部成功：H3视频608×352/24fps/2.333333秒、有音轨（引擎95.9秒）；参考模式克隆WAV4.16秒（引擎21.31秒）；以上新配音转写18个词级时间戳并生成JSON/SRT（端到端5.6秒）；ACE-Step配乐WAV10秒（端到端24.071秒）。浏览器实际播放三种媒体无错误，SRT真实下载与保存产物哈希一致，三种媒体全量解码通过。识别将“开启”写成“开起”，正式字幕需校对，不把链路成功等同于逐字准确或艺术质量验收。
+
+28项相关回归测试、Console类型检查及33页构建通过；git diff --check通过。仓库lint命令报告未启用ESLint，未将其作为完整lint证明。1440px桌面和390px手机实际页面无横向溢出，控件/文件选择44px，输入16px，键盘Tab组件导航通过；独立界面复核 disposition: ship，普通扩展继续保留现有设计规范。此结果仅属于候选本机验收，未提交或发布本次功能，也不替换生产运行版本。

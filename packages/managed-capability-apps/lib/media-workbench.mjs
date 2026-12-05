@@ -7,7 +7,8 @@ const fail = (code, status = 400) => { throw Object.assign(new Error(code), { co
 const id = value => { if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(String(value ?? ''))) fail('MEDIA_ID_INVALID'); return String(value); };
 const digest = value => createHash('sha256').update(value).digest('hex');
 const types = { '.m4a':'audio/mp4','.flac':'audio/flac','.ogg':'audio/ogg','.aac':'audio/aac','.aiff':'audio/aiff','.aif':'audio/aiff','.mkv':'video/x-matroska','.m4v':'video/mp4','.mp3':'audio/mpeg','.wav':'audio/wav','.mp4':'video/mp4','.mov':'video/quicktime','.webm':'video/webm','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp' };
-const operations = new Set(['separate','profile','voice','video']);
+const operations = new Set(['separate','profile','voice','video','transcribe','music']);
+const outputTypes = {...types, '.json':'application/json; charset=utf-8', '.srt':'application/x-subrip; charset=utf-8'};
 const clone = value => structuredClone(value);
 
 // Business metadata only. Execution, leases, fencing and task status belong to ResidentWorkerBroker.
@@ -15,7 +16,7 @@ export class MediaWorkbench {
   constructor({ repoRoot, broker, enabled = false, workerId = 'mac-media-1', projectIds = [], clock = () => new Date() }) {
     this.root = resolve(repoRoot,'runtime/media-workbench'); this.repoRoot = repoRoot; this.broker = broker;
     this.enabled = enabled; this.workerId = workerId; this.projectIds = projectIds; this.clock = clock; this.serial = Promise.resolve();
-    this.uploads = createCapabilityUploadStore({ repoRoot: this.root, allowedExtensions: Object.keys(types).map(x=>x.slice(1)), center: { stageAsset: async (_app,_project,path,name) => {
+    this.uploads = createCapabilityUploadStore({ repoRoot: this.root, allowedExtensions: Object.keys(outputTypes).map(x=>x.slice(1)), center: { stageAsset: async (_app,_project,path,name) => {
       const blobId = `blob-${randomUUID()}`, destination = resolve(this.root,'blobs',blobId + extname(name));
       await mkdir(resolve(this.root,'blobs'),{recursive:true,mode:0o700}); await copyFile(path,destination);
       return { blobId, extension:extname(name) };
@@ -41,13 +42,13 @@ export class MediaWorkbench {
   async chunk(actor,uploadId,index,bytes) {return this.mutate(async s=>{this.own(s.uploads[id(uploadId)],actor);if(s.uploads[uploadId].blobId) fail('MEDIA_UPLOAD_COMPLETE',409);return this.uploads.putChunk(uploadId,index,bytes);});}
   async complete(actor,uploadId) {return this.mutate(async s=>{const row=this.own(s.uploads[id(uploadId)],actor);if(row.blobId)return clone(s.blobs[row.blobId]);const done=await this.uploads.complete(uploadId);const b={id:done.accepted.blobId,extension:done.accepted.extension,owner:row.owner,name:row.name,size:done.size,sha256:done.sha256};s.blobs[b.id]=b;row.blobId=b.id;return clone(b);});}
   blobPath(blob) { return resolve(this.root,'blobs',id(blob.id)+blob.extension); }
-  async artifact(actor,blobId) {const s=await this.load(),b=this.own(s.blobs[id(blobId)],actor);return {path:this.blobPath(b),size:(await stat(this.blobPath(b))).size,contentType:types[b.extension]??'application/octet-stream'};}
+  async artifact(actor,blobId) {const s=await this.load(),b=this.own(s.blobs[id(blobId)],actor);return {path:this.blobPath(b),size:(await stat(this.blobPath(b))).size,contentType:outputTypes[b.extension]??'application/octet-stream'};}
   async device() { const d=await this.broker.dashboard(); const w=d.workers.find(x=>x.workerId===this.workerId && x.capabilities.includes('media.execute.v1'));return {online:Boolean(w&&w.heartbeatAgeMs<90000&&w.lifecycle?.status==='READY'),workerId:this.workerId,busy:Boolean(w?.activeTaskId)}; }
   async catalog(input) {
     if(!input || !Array.isArray(input.fields)||input.fields.length>100)fail('MEDIA_CATALOG_INVALID');
     // Do not project device paths, private local profiles or loading credentials onto the website.
     const fields=input.fields.map(({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason})=>({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason}));
-    await this.mutate(s=>{const next={fields,loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2'};const previous=s.catalog?{fields:s.catalog.fields,loras:s.catalog.loras??[],model:s.catalog.model}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
+    await this.mutate(s=>{const next={fields,loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2',operations:Array.isArray(input.operations)?[...new Set(input.operations.filter(x=>operations.has(x)))]:['separate','profile','voice','video']};const previous=s.catalog?{fields:s.catalog.fields,loras:s.catalog.loras??[],model:s.catalog.model,operations:s.catalog.operations??['separate','profile','voice','video']}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
   }
   async dashboard(actor) {
     const s=await this.load(),d=await this.broker.dashboard(),runs=Object.values(s.runs).filter(x=>x.owner===this.key(actor));
@@ -77,6 +78,16 @@ export class MediaWorkbench {
         delete p.prompt_profile_task;const profileTaskId=p.mode==='zero_shot'?null:profile(input.profileId);if(p.prompt_profile)p.prompt_profile_task=profile(p.prompt_profile);delete p.prompt_profile;
         spec={...spec,text:input.text,style:String(input.style??'').slice(0,200),profileTaskId,pair:input.pair===true};
       }
+      if(['transcribe','music'].includes(input.operation)&&!s.catalog?.operations?.includes(input.operation))fail('MEDIA_CAPABILITY_UNAVAILABLE',503);
+      if(input.operation==='transcribe') {
+        const b=getBlob(input.blobId);if(!types[s.blobs[b].extension]?.startsWith('audio/'))fail('MEDIA_TRANSCRIPTION_REQUIRES_AUDIO');
+        spec={...spec,blobId:b};
+      }
+      if(input.operation==='music') {
+        if(typeof input.caption!=='string'||!input.caption.trim()||input.caption.length>2000)fail('MEDIA_MUSIC_PROMPT_INVALID');
+        if(!Number.isInteger(input.seconds)||input.seconds<10||input.seconds>240)fail('MEDIA_MUSIC_DURATION_INVALID');
+        spec={...spec,caption:input.caption.trim(),seconds:input.seconds};
+      }
       if(input.operation==='video') {
         if(typeof input.prompt!=='string'||input.prompt.length<3||input.prompt.length>12000)fail('MEDIA_PROMPT_INVALID');
         if(!['text','image'].includes(input.mode)||!['1024x576','608x352','576x1024'].includes(input.size)||![56,124,243].includes(input.frames))fail('MEDIA_VIDEO_PARAMETERS_INVALID');
@@ -99,7 +110,10 @@ export class MediaWorkbench {
     else if(t.media.operation==='voice'){
       if(r.profileId!==t.media.profileTaskId||r.style!==t.media.style||!Array.isArray(r.variants)||r.variants.length!==(t.media.pair?2:1))fail('MEDIA_VARIANTS_INVALID');
       let success=0;for(const [i,v]of r.variants.entries()){if(v.variant!==(i?'B':'A'))fail('MEDIA_VARIANT_INVALID');if(v.status==='FAILED'){if(typeof v.error!=='string'||v.blobId)fail('MEDIA_VARIANT_INVALID');continue;}if(v.status&&v.status!=='SUCCEEDED'||!Number.isInteger(v.parameters?.seed)||!Number.isFinite(v.duration)||v.duration<=0)fail('MEDIA_VARIANT_INVALID');artifact(v.blobId);success++;}if(!success||Boolean(r.partial)!==r.variants.some(v=>v.status==='FAILED'))fail('MEDIA_VARIANTS_INVALID');
-    }else{artifact(r.blobId);if(!Number.isFinite(r.duration)||r.duration<=0)fail('MEDIA_DURATION_INVALID');if(t.media.operation==='video'&&(!r.hasAudio||`${r.width}x${r.height}`!==t.media.size||!Number.isFinite(r.fps)||Math.abs(r.fps-24)>.01))fail('MEDIA_VIDEO_RESULT_INVALID');}
+    }else if(t.media.operation==='transcribe') {
+      artifact(r.jsonBlobId);artifact(r.srtBlobId);
+      if(s.blobs[r.jsonBlobId].extension!=='.json'||s.blobs[r.srtBlobId].extension!=='.srt'||typeof r.text!=='string'||r.text.length>200000||!Number.isInteger(r.wordCount)||r.wordCount<1)fail('MEDIA_TRANSCRIPTION_RESULT_INVALID');
+    }else{artifact(r.blobId);if(t.media.operation==='music'&&s.blobs[r.blobId].extension!=='.wav')fail('MEDIA_MUSIC_RESULT_INVALID');if(!Number.isFinite(r.duration)||r.duration<=0)fail('MEDIA_DURATION_INVALID');if(t.media.operation==='video'&&(!r.hasAudio||`${r.width}x${r.height}`!==t.media.size||!Number.isFinite(r.fps)||Math.abs(r.fps-24)>.01))fail('MEDIA_VIDEO_RESULT_INVALID');}
   }
   async workerTask(workerId,taskId,input) {
     if(workerId!==this.workerId)fail('MEDIA_WORKER_FORBIDDEN',403);
@@ -110,7 +124,7 @@ export class MediaWorkbench {
   async workerAsset(workerId,taskId,input,blobId) {const t=await this.workerTask(workerId,taskId,input);if(!t.media.assets.some(x=>x.id===blobId))fail('MEDIA_ASSET_FORBIDDEN',403);const s=await this.load(),b=s.blobs[id(blobId)];if(b?.owner!==t.media.owner)fail('MEDIA_ASSET_FORBIDDEN',403);return {path:this.blobPath(b),size:b.size,contentType:types[b.extension]};}
   async workerOutput(workerId,taskId,input) {
     const t=await this.workerTask(workerId,taskId,input),auth={owner:t.media.owner};
-    return this.mutate(async s=>{const ext=extname(String(input.name??'')).toLowerCase();if(!['.wav','.mp4'].includes(ext))fail('MEDIA_OUTPUT_TYPE_INVALID');const u=await this.uploads.initialize({appId:'media-output',projectId:t.projectId,name:`output-${randomUUID()}${ext}`,size:input.size,sha256:input.sha256});s.uploads[u.upload_id]={...auth,taskId,name:input.name,upload:u};return u;});
+    return this.mutate(async s=>{const ext=extname(String(input.name??'')).toLowerCase();if(!['.wav','.mp4','.json','.srt'].includes(ext))fail('MEDIA_OUTPUT_TYPE_INVALID');const u=await this.uploads.initialize({appId:'media-output',projectId:t.projectId,name:`output-${randomUUID()}${ext}`,size:input.size,sha256:input.sha256});s.uploads[u.upload_id]={...auth,taskId,name:input.name,upload:u};return u;});
   }
   async workerChunk(workerId,taskId,input,uploadId,index,bytes) {await this.workerTask(workerId,taskId,input);return this.mutate(async s=>{if(s.uploads[id(uploadId)]?.taskId!==taskId)fail('MEDIA_OUTPUT_FORBIDDEN',403);return this.uploads.putChunk(uploadId,index,bytes);});}
   async workerCompleteUpload(workerId,taskId,input,uploadId) {await this.workerTask(workerId,taskId,input);return this.mutate(async s=>{const row=s.uploads[id(uploadId)];if(row?.taskId!==taskId)fail('MEDIA_OUTPUT_FORBIDDEN',403);if(row.blobId)return s.blobs[row.blobId];const done=await this.uploads.complete(uploadId),b={id:done.accepted.blobId,extension:done.accepted.extension,owner:row.owner,taskId,size:done.size,sha256:done.sha256,name:row.name};s.blobs[b.id]=b;row.blobId=b.id;return b;});}

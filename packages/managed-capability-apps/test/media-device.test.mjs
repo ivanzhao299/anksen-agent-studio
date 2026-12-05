@@ -70,3 +70,13 @@ test('A/B preserves a successful candidate when its sibling fails', {skip:!HAS_N
  device.local=async(path,body)=>{if(path==='/api/v1/voice/pairs')return {jobs:[{id:'A'},{id:'B'}]};if(path==='/api/v1/voice/jobs/A')return {status:'success',audio:'/voice-media/A.wav',parameters:{seed:1},elapsed:.1};if(path==='/api/v1/voice/jobs/B')return {status:'failed',error:'fixture model failure'};if(path==='/voice-media/A.wav')return wav();throw new Error('Unexpected local fixture');};device.api=async()=>({});device.output=async()=>({id:'owned-audio'});
  const result=await device.execute({taskId:'media-partial',lease:{token:'fixture',fencingToken:1},media:{operation:'voice',profileTaskId:'owned-profile',pair:true,text:'fixture',style:'',parameters:{seed:1}}});assert.equal(result.partial,true);assert.equal(result.variants[0].status,'SUCCEEDED');assert.equal(result.variants[1].status,'FAILED');assert.equal(result.variants[0].parameters.seed,1);assert.equal(result.variants[1].blobId,undefined);
 });
+
+
+test('transcription adapter persists event identity, uploads subtitles and resumes without resubmitting',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'media-asr-'));t.after(()=>rm(root,{recursive:true,force:true}));const d=new MediaDevice({baseUrl:'http://127.0.0.1:9999',token:'fixture',projectIds:['studio'],root});let submissions=0;const outputs=[];
+ d.local=async()=>({engine:{online:true,running:0,pending:0,voice_busy:false}});d.api=async()=>({});d.input=async()=>Buffer.from('fixture');d.output=async(_t,raw,name)=>{outputs.push({raw,name});return {id:name};};
+ d.sound={upload:async()=>({path:'/tmp/gradio/source.wav'}),submit:async(op)=>{assert.equal(op,'asr');submissions++;return 'event-1';},result:async(op,id)=>{assert.equal(id,'event-1');return ['测试',{path:'/tmp/gradio/result.json'}];},file:async()=>Buffer.from(JSON.stringify({text:'测试',segments:[{start:0,end:1,text:'测试',words:[{word:'测试',start:0,end:1}]}]}))};
+ const task={taskId:'media-asr',lease:{token:'x',fencingToken:1},media:{operation:'transcribe',blobId:'source',assets:[{extension:'.wav'}]}};
+ const result=await d.execute(task);assert.equal(result.wordCount,1);assert.deepEqual(outputs.map(x=>x.name),['transcript.json','subtitles.srt']);assert.match(outputs[1].raw.toString(),/00:00:01,000/);assert.deepEqual(await d.execute(task),result);assert.equal(submissions,1);
+ await d.save({tasks:{'media-uncertain':{soundSubmitting:true}}});await assert.rejects(d.execute({...task,taskId:'media-uncertain'}),/避免重复生成/);assert.equal(submissions,1);
+});

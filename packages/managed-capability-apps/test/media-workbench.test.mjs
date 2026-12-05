@@ -30,3 +30,21 @@ test('generic task submission cannot read an existing media task through an id c
 test('partial A/B exposes only valid audio to old clients and permits selection of the successful version',async t=>{
  const {m,a,broker}=await setup(t),row=await m.submit(a,{operation:'voice',requestId:'partial',text:'测试',pair:true,parameters:{mode:'zero_shot'}}),task=await broker.claim('mac-media-1'),li={leaseToken:task.lease.token,fencingToken:task.lease.fencingToken};const u=await m.workerOutput('mac-media-1',row.taskId,{...li,name:'A.wav',size:bytes.length,sha256:hash});await m.workerChunk('mac-media-1',row.taskId,li,u.upload_id,0,bytes);const blob=await m.workerCompleteUpload('mac-media-1',row.taskId,li,u.upload_id);const body={...li,status:'SUCCEEDED',evidence:{media:{partial:true,profileId:null,style:'',variants:[{variant:'A',status:'SUCCEEDED',blobId:blob.id,parameters:{seed:5},duration:1,elapsed:.1},{variant:'B',status:'FAILED',error:'fixture failure'}]}}};await m.validateResult('mac-media-1',row.taskId,body);await broker.complete('mac-media-1',row.taskId,body);assert.equal((await m.selected(a,row.taskId,'A')).parameters.seed,5);await assert.rejects(m.selected(a,row.taskId,'B'),/VARIANT_INVALID/);const result=(await m.dashboard(a)).items[0].result;assert.equal(result.variants.length,1);assert.equal(result.failedVariants[0].variant,'B');
 });
+
+
+test('new capabilities require current worker support and retain project ownership and duration bounds',async t=>{
+ const {m,a,b,broker}=await setup(t),up=await uploaded(m,a);
+ await assert.rejects(m.submit(a,{operation:'music',requestId:'unsupported',caption:'Piano',seconds:10}),/CAPABILITY_UNAVAILABLE/);
+ await m.catalog({fields:[],operations:['transcribe','music','arbitrary-shell']});
+ assert.deepEqual((await m.dashboard(a)).catalog.operations,['transcribe','music']);
+ await assert.rejects(m.submit(b,{operation:'transcribe',requestId:'foreign',blobId:up.b.id}),/NOT_FOUND/);
+ await assert.rejects(m.submit(a,{operation:'music',requestId:'bad-duration',caption:'Piano',seconds:9}),/DURATION_INVALID/);
+ await assert.rejects(m.submit(a,{operation:'music',requestId:'blank',caption:' ',seconds:10}),/PROMPT_INVALID/);
+ const row=await m.submit(a,{operation:'transcribe',requestId:'asr-owned',blobId:up.b.id}),task=await broker.claim('mac-media-1'),li={leaseToken:task.lease.token,fencingToken:task.lease.fencingToken};
+ const ids={};for(const name of ['transcript.json','subtitles.srt']){const u=await m.workerOutput('mac-media-1',row.taskId,{...li,name,size:bytes.length,sha256:hash});await m.workerChunk('mac-media-1',row.taskId,li,u.upload_id,0,bytes);ids[name]=(await m.workerCompleteUpload('mac-media-1',row.taskId,li,u.upload_id)).id;}
+ const body={...li,status:'SUCCEEDED',evidence:{media:{text:'测试字幕',wordCount:2,jsonBlobId:ids['transcript.json'],srtBlobId:ids['subtitles.srt']}}};
+ await m.validateResult('mac-media-1',row.taskId,body);await broker.complete('mac-media-1',row.taskId,body);
+ assert.equal((await m.artifact(a,ids['subtitles.srt'])).contentType,'application/x-subrip; charset=utf-8');
+ await assert.rejects(m.artifact(b,ids['transcript.json']),/NOT_FOUND/);
+ assert.equal((await m.dashboard(a)).items[0].result.wordCount,2);
+});

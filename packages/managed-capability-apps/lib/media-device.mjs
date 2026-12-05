@@ -1,3 +1,4 @@
+import { LocalSoundWorkbench, transcriptionArtifacts } from './local-sound-workbench.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -11,7 +12,7 @@ export class MediaDevice {
   constructor({baseUrl,token,workerId='mac-media-1',projectIds,root,localOrigin='http://127.0.0.1:8189',fetchImpl=fetch,ffprobe='/opt/homebrew/opt/ffmpeg-full/bin/ffprobe'}) {
     if(!baseUrl.startsWith('https://')&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseUrl))throw new Error('MEDIA_HTTPS_REQUIRED');
     if(localOrigin!=='http://127.0.0.1:8189')throw new Error('MEDIA_LOCAL_ORIGIN_FIXED');
-    Object.assign(this,{baseUrl,token,workerId,projectIds,root:resolve(root),localOrigin,fetch:fetchImpl,ffprobe});this.localToken=null;this.active=null;this.lost=false;
+    Object.assign(this,{baseUrl,token,workerId,projectIds,root:resolve(root),localOrigin,fetch:fetchImpl,ffprobe});this.localToken=null;this.active=null;this.lost=false;this.sound=new LocalSoundWorkbench({fetchImpl,checkLease:()=>this.checkLease()});
   }
   async api(path,body,options={}) {const {binary,...rest}=options;const r=await this.fetch(this.baseUrl+path,{...rest,method:options.method??(body===undefined?'GET':'POST'),headers:{authorization:`Bearer ${this.token}`,...(body!==undefined&&!Buffer.isBuffer(body)?{'content-type':'application/json'}:{}),...(this.active?{'x-media-lease':this.active.lease.token,'x-media-fencing':String(this.active.lease.fencingToken)}:{}),...options.headers},body:body===undefined?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.status??`MEDIA_HTTP_${r.status}`);}return binary?Buffer.from(await r.arrayBuffer()):r.json();}
   async local(path,body,binary=false){if(!/^\/(api\/|voice-media\/|voice-reference-previews\/|separation-media\/|media\/)/.test(path))throw new Error('MEDIA_LOCAL_PATH_INVALID');if(body!==undefined&&!this.localToken){const r=await this.fetch(this.localOrigin+'/',{signal:AbortSignal.timeout(10000)});this.localToken=(await r.text()).match(/const TOKEN = "([^"]+)"/)?.[1];if(!this.localToken)throw new Error('MEDIA_LOCAL_TOKEN_UNAVAILABLE');}const r=await this.fetch(this.localOrigin+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'content-type':'application/json','X-Studio-Token':this.localToken,Origin:this.localOrigin},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(90000)});if(r.status===403)this.localToken=null;if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error??`LOCAL_MEDIA_HTTP_${r.status}`);}return binary?Buffer.from(await r.arrayBuffer()):r.json();}
@@ -53,9 +54,26 @@ export class MediaDevice {
         // The managed local app arbitrates the shared ComfyUI resource. Never clear its queue.
         if(!s.job){const input={mode:m.mode,prompt:m.prompt,sound:m.sound,size:m.size,frames:m.frames,seed:m.seed,request_id:t.taskId,title:'Studio '+t.taskId.slice(-8)};if(m.mode==='image')input.image=(await this.input(t,m.blobId)).toString('base64');s.job=await this.local('/api/generate',input);await this.save(journal);}
         const done=await this.wait(async()=>{const data=await this.local('/api/status');return data.jobs.find(j=>j.id===s.job.id)??{status:'unknown'};});const raw=await this.local(done.videos[0],undefined,true),p=await this.probe(raw,'video.mp4');if(!p.hasAudio||!p.width||!p.height)throw new Error('MEDIA_VIDEO_OR_AUDIO_MISSING');if(`${p.width}x${p.height}`!==m.size||!Number.isFinite(p.fps)||Math.abs(p.fps-24)>.01)throw new Error('MEDIA_VIDEO_FORMAT_MISMATCH');const b=await this.output(t,raw,'video.mp4');result={blobId:b.id,...p,elapsed:done.elapsed,seed:done.seed};
+      }else if(['transcribe','music'].includes(m.operation)){
+        if(!s.soundEvent){
+          await this.waitForLocalIdle();
+          if(s.soundSubmitting)throw new Error('本地声音任务提交结果尚未确认，请核对工作台记录后处理，避免重复生成。');
+          const data=m.operation==='music'?[m.caption,m.seconds]:[await this.sound.upload(await this.input(t,m.blobId),'source'+m.assets[0].extension)];
+          s.soundSubmitting=true;await this.save(journal);
+          s.soundEvent=await this.sound.submit(m.operation==='music'?'music':'asr',data);await this.save(journal);
+        }
+        const data=await this.sound.result(m.operation==='music'?'music':'asr',s.soundEvent);
+        if(m.operation==='music'){
+          const raw=await this.sound.file(data[0]),p=await this.probe(raw,'music.wav');if(!p.hasAudio||!Number.isFinite(p.duration)||p.duration<=0)throw new Error('MEDIA_MUSIC_AUDIO_INVALID');
+          const b=await this.output(t,raw,'music.wav');result={blobId:b.id,duration:p.duration,caption:m.caption,requestedSeconds:m.seconds};
+        }else{
+          const raw=await this.sound.file(data[1]),artifacts=transcriptionArtifacts(JSON.parse(raw.toString('utf8')));
+          const j=await this.output(t,artifacts.json,'transcript.json'),sub=await this.output(t,artifacts.srt,'subtitles.srt');result={text:artifacts.text,jsonBlobId:j.id,srtBlobId:sub.id,wordCount:artifacts.wordCount};
+        }
       }else throw new Error('MEDIA_OPERATION_UNSUPPORTED');
       this.checkLease();s.result=result;await this.save(journal);return result;
     }finally{clearInterval(renew);this.active=null;}
   }
-  async cycle(){const local=await this.local('/api/v1/voice/parameters');await this.api('/api/resident-workers/register',{workerId:this.workerId,projects:this.projectIds.map(projectId=>({projectId,pathRef:'local://media-workbench'})),capabilities:['media.execute.v1','lease-heartbeat','result-callback'],credentialReferenceId:'resident-worker-existing-token',autoExecute:true,lifecycle:{status:'READY'}});await this.api(`/api/resident-workers/${this.workerId}/media/catalog`,local);const {task}=await this.api(`/api/resident-workers/${this.workerId}/claim`,{});if(!task)return {status:'IDLE'};let result,status='SUCCEEDED',summary='媒体生成完成，产物已校验并回传';try{result=await this.execute(task);}catch(e){if(this.lost)throw e;status='FAILED';summary=String(e.message).slice(0,500);}return this.api(`/api/resident-workers/${this.workerId}/tasks/${task.taskId}/result`,{leaseToken:task.lease.token,fencingToken:task.lease.fencingToken,status,summary,evidence:{media:result??null}});}
+  async waitForLocalIdle(){const deadline=Date.now()+6*3600000;while(Date.now()<deadline){this.checkLease();const d=await this.local('/api/status');const e=d.engine;if(e&&e.online&&!e.running&&!e.pending&&!e.voice_busy&&!d.voice_busy)return;await sleep(3000);}throw new Error('MEDIA_RESOURCE_WAIT_TIMEOUT');}
+  async cycle(){const local=await this.local('/api/v1/voice/parameters');local.operations=['separate','profile','voice','video',...await this.sound.operations()];await this.api('/api/resident-workers/register',{workerId:this.workerId,projects:this.projectIds.map(projectId=>({projectId,pathRef:'local://media-workbench'})),capabilities:['media.execute.v1','lease-heartbeat','result-callback'],credentialReferenceId:'resident-worker-existing-token',autoExecute:true,lifecycle:{status:'READY'}});await this.api(`/api/resident-workers/${this.workerId}/media/catalog`,local);const {task}=await this.api(`/api/resident-workers/${this.workerId}/claim`,{});if(!task)return {status:'IDLE'};let result,status='SUCCEEDED',summary='媒体生成完成，产物已校验并回传';try{result=await this.execute(task);}catch(e){if(this.lost)throw e;status='FAILED';summary=String(e.message).slice(0,500);}return this.api(`/api/resident-workers/${this.workerId}/tasks/${task.taskId}/result`,{leaseToken:task.lease.token,fencingToken:task.lease.fencingToken,status,summary,evidence:{media:result??null}});}
 }
