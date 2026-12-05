@@ -8,12 +8,9 @@ test("login and registration use the theme-native workstation access experience"
   const register = await renderConsolePage("/register", auth);
 
   for (const html of [login, register]) {
-    assert.match(html, /Enterprise AI Workstation/);
-    assert.match(html, /从一句话，到可验证的成果。/);
-    assert.match(html, /理解目标/);
-    assert.match(html, /组织工作流/);
-    assert.match(html, /调用 Agent/);
-    assert.match(html, /验证交付/);
+    assert.doesNotMatch(html, /从一句话，到可验证的成果。|8 个项目|Enterprise AI Workstation/);
+    assert.match(html, /id="auth-status"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.doesNotMatch(html, /class="auth-product-panel"/);
     assert.match(html, /body\.login-gated \{ color-scheme:light/);
     assert.match(html, /Auth gateway: theme-native credentials first/);
     assert.match(html, /auth-form input,html\[data-theme\] body\.login-gated \.auth-form select/);

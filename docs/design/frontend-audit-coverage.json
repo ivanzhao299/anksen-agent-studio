@@ -1,0 +1,310 @@
+[
+  {
+    "id": "dashboard",
+    "label": "工作台",
+    "path": "/",
+    "navPath": "/",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "cockpit",
+    "label": "集团驾驶舱",
+    "path": "/cockpit",
+    "navPath": "/cockpit",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "work",
+    "label": "我的工作",
+    "path": "/work",
+    "navPath": "/work",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "strategy",
+    "label": "战略执行",
+    "path": "/strategy",
+    "navPath": "/strategy",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "hr",
+    "label": "人力资源",
+    "path": "/hr",
+    "navPath": "/hr",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "finance",
+    "label": "财务管理",
+    "path": "/finance",
+    "navPath": "/finance",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "growthSales",
+    "label": "增长销售",
+    "path": "/growth-sales",
+    "navPath": "/growth-sales",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "manufacturing",
+    "label": "制造 ERP",
+    "path": "/manufacturing",
+    "navPath": "/manufacturing",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "smartPark",
+    "label": "智慧园区",
+    "path": "/smart-park",
+    "navPath": "/smart-park",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "video",
+    "label": "影音工作台",
+    "path": "/media",
+    "navPath": "/media",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "capabilityApps",
+    "label": "能力应用",
+    "path": "/capability-apps",
+    "navPath": "/capability-apps",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "graphicDesign",
+    "label": "平面设计",
+    "path": "/design",
+    "navPath": "/design",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "cad",
+    "label": "工程 CAD",
+    "path": "/cad",
+    "navPath": "/cad",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "execution",
+    "label": "运行",
+    "path": "/execution",
+    "navPath": "/execution",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "development",
+    "label": "自主开发",
+    "path": "/development",
+    "navPath": "/development",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "domains",
+    "label": "领域中心",
+    "path": "/domains",
+    "navPath": "/domains",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "portfolio",
+    "label": "长期任务",
+    "path": "/portfolio",
+    "navPath": "/portfolio",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "outcomes",
+    "label": "经营结果",
+    "path": "/outcomes",
+    "navPath": "/outcomes",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "projects",
+    "label": "项目",
+    "path": "/projects",
+    "navPath": "/projects",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "workers",
+    "label": "Agent",
+    "path": "/workers",
+    "navPath": "/workers",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "actions",
+    "label": "运行管理",
+    "path": "/actions",
+    "navPath": "/actions",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "autopilot",
+    "label": "报告",
+    "path": "/autopilot",
+    "navPath": "/autopilot",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "agentAdmin",
+    "label": "Agent 管理",
+    "path": "/agent-admin",
+    "navPath": "/agent-admin",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "config",
+    "label": "设置",
+    "path": "/config",
+    "navPath": "/config",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "account",
+    "label": "账户与安全",
+    "path": "/account",
+    "navPath": "/account",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "runtime",
+    "label": "运行时",
+    "path": "/runtime",
+    "navPath": "/runtime",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "credentials",
+    "label": "凭证",
+    "path": "/credentials",
+    "navPath": "/credentials",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "governance",
+    "label": "治理",
+    "path": "/governance",
+    "navPath": "/governance",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "planning",
+    "label": "规划",
+    "path": "/planning",
+    "navPath": "/planning",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "memory",
+    "label": "记忆中心",
+    "path": "/memory",
+    "navPath": "/memory",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "pilotStatus",
+    "label": "试运行状态",
+    "path": "/pilot-status",
+    "navPath": "/pilot-status",
+    "showInNav": false,
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "login",
+    "path": "/login",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "register",
+    "path": "/register",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  },
+  {
+    "id": "entry",
+    "path": "/entry",
+    "rendered": true,
+    "copyChanged": true,
+    "review": "共享标题与页面说明已检查；保留业务约束、空态和错误反馈；未逐个验证实时数据状态"
+  }
+]

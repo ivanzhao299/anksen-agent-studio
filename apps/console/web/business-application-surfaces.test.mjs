@@ -21,7 +21,7 @@ test("business applications have independent conventional endpoints", async () =
     else {
       assert.match(html, /业务台账/);
       assert.match(html, /新建业务记录/);
-      assert.match(html, /Runtime 关闭时/);
+      assert.doesNotMatch(html, /Runtime 关闭时<\/span>|首条智能流程<\/span>/);
     }
   }
   assert.equal(routes.get("/cockpit"), "cockpit");
@@ -260,7 +260,7 @@ test("business workbenches use server-filtered paginated authoritative record li
 test("Agent delegation shows an exact-version Workflow Skill Agent Runner preflight", async () => {
   const html = await renderConsolePage("/finance", owner);
   for (const value of [
-    "Agent Delegation Preflight",
+    "business-delegation-title",
     "business-delegation-dialog",
     "delegation-preview",
     "通用流程 Agent · Skill · Runner",
@@ -304,7 +304,7 @@ test("approved Agent plans are visibly projected from immutable audit evidence",
     "delegationPlan.workflowDefinitionId",
     "delegationPlan.stages",
     "delegationPlan.executionRuntime",
-    "不可变委派审计",
+    "delegationPlan.businessObjectVersion",
   ])
     assert.match(
       finance + work,
@@ -1424,7 +1424,7 @@ test("cockpit and My Work expose one scoped persistent professional result cente
       source,
       new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     );
-  assert.match(work, /保留来源、检查项和人工决策边界/);
+  assert.match(work, /professional-business-results/);
 });
 test("outcome center exposes governed authoritative business connectors without credential values", async () => {
   const html = await renderConsolePage("/outcomes", owner),
@@ -1436,7 +1436,7 @@ test("outcome center exposes governed authoritative business connectors without 
     "business-data-connector-register",
     "business-data-connector-ingest",
     "PostgreSQL · 受治理",
-    "Credential Reference 的真实值",
+    "连接器配置与数据写入需要业务管理员权限",
   ])
     assert.match(
       source,
@@ -1500,8 +1500,8 @@ test("My Work exposes one validated Workflow Skill Agent Runner capability proto
     source = work + server + preview + protocol;
   for (const value of [
     "智能能力协议",
-    "通用流程 Agent",
-    "专业业务 Agent",
+    "capability-protocol-list",
+    "capability-resource-list",
     "/api/business/capabilities",
     "buildBusinessCapabilityProtocol",
     "validateBusinessCapabilityProtocol",
