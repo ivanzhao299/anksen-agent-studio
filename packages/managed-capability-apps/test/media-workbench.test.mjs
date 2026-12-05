@@ -48,3 +48,20 @@ test('new capabilities require current worker support and retain project ownersh
  await assert.rejects(m.artifact(b,ids['transcript.json']),/NOT_FOUND/);
  assert.equal((await m.dashboard(a)).items[0].result.wordCount,2);
 });
+
+
+test('curated presets are persistent, owner scoped, idempotent and never expose private device profiles',async t=>{
+ const {m,a,b,broker}=await setup(t);
+ await m.catalog({fields:[],presets:[{id:'jinhu-male',name:'untrusted rename',path:'/private/ref.wav'},{id:'uploaded-private',name:'Private voice'}]});
+ assert.deepEqual((await m.dashboard(a)).catalog.presets,[{id:'jinhu-male',name:'金湖男'}]);
+ await assert.rejects(m.submit(a,{operation:'profile',requestId:'private',presetId:'uploaded-private'}),/PRESET_UNAVAILABLE/);
+ const first=await m.submit(a,{operation:'profile',requestId:'first',presetId:'jinhu-male'}),again=await m.submit(a,{operation:'profile',requestId:'again',presetId:'jinhu-male'});
+ assert.equal(first.taskId,again.taskId);assert.equal(first.name,'金湖男');
+ const task=await broker.claim('mac-media-1'),li={leaseToken:task.lease.token,fencingToken:task.lease.fencingToken};
+ const u=await m.workerOutput('mac-media-1',task.taskId,{...li,name:'reference.wav',size:bytes.length,sha256:hash});await m.workerChunk('mac-media-1',task.taskId,li,u.upload_id,0,bytes);const blob=await m.workerCompleteUpload('mac-media-1',task.taskId,li,u.upload_id);
+ const body={...li,status:'SUCCEEDED',evidence:{media:{previewBlobId:blob.id,referenceSeconds:9.5}}};await m.validateResult('mac-media-1',task.taskId,body);await broker.complete('mac-media-1',task.taskId,body);
+ const reload=new MediaWorkbench({repoRoot:m.repoRoot,broker,enabled:true,projectIds:['studio']});assert.equal((await reload.dashboard(a)).items[0].result.referenceSeconds,9.5);
+ assert.equal((await reload.dashboard(b)).items.length,0);await assert.rejects(reload.artifact(b,blob.id),/NOT_FOUND/);
+ const voice=await reload.submit(a,{operation:'voice',requestId:'from-preset',profileId:first.taskId,text:'预设配音'});assert.ok(voice.taskId);
+ await assert.rejects(reload.submit(b,{operation:'voice',requestId:'foreign',profileId:first.taskId,text:'禁止读取'}),/NOT_FOUND/);
+});

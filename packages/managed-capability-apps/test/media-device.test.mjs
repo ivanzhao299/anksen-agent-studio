@@ -80,3 +80,12 @@ test('transcription adapter persists event identity, uploads subtitles and resum
  const result=await d.execute(task);assert.equal(result.wordCount,1);assert.deepEqual(outputs.map(x=>x.name),['transcript.json','subtitles.srt']);assert.match(outputs[1].raw.toString(),/00:00:01,000/);assert.deepEqual(await d.execute(task),result);assert.equal(submissions,1);
  await d.save({tasks:{'media-uncertain':{soundSubmitting:true}}});await assert.rejects(d.execute({...task,taskId:'media-uncertain'}),/避免重复生成/);assert.equal(submissions,1);
 });
+
+
+test('preset export uses only curated IDs, persists journal and replays without exporting again',{skip:!HAS_NATIVE_TOOLS},async t=>{
+ const root=await mkdtemp(join(tmpdir(),'media-preset-'));t.after(()=>rm(root,{recursive:true,force:true}));const d=new MediaDevice({baseUrl:'http://127.0.0.1:9999',token:'fixture',projectIds:['studio'],root,ffprobe:TEST_FFPROBE});let exports=0;
+ d.local=async path=>{assert.equal(path,'/voice-reference-previews/jinhu-male.wav');exports++;return wav();};d.api=async()=>({});d.output=async()=>({id:'owned-preview'});
+ const task={taskId:'media-preset',lease:{token:'x',fencingToken:1},media:{operation:'profile',presetId:'jinhu-male'}};
+ assert.equal((await d.execute(task)).referenceSeconds,1);await d.execute(task);assert.equal(exports,1);assert.equal((await d.state()).tasks[task.taskId].profile.id,'jinhu-male');
+ await assert.rejects(d.execute({...task,taskId:'private',media:{operation:'profile',presetId:'uploaded-private'}}),/PRESET_UNAVAILABLE/);assert.equal(exports,1);
+});

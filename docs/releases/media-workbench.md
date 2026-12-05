@@ -11,6 +11,7 @@
 运行 metadata 在 runtime/media-workbench，上传与产物通过 UUID 标识，逐对象校验当前
 organization/workspace/project/user。原文件、人声、参考片段、生成结果独立保存，不入 Git。
 音色和参数不使用本机 global preferences；已有私人音色不会自动迁移。
+本机金湖男、金湖女、巍巍东方和生态浙江四种预设由媒体 Worker 同步可用目录；用户可保存到自己的项目音色库，预览音频会上传并持久化到 Console。上传自定义素材仍可创建多个音色，跨用户和项目保持隔离。此功能需同时更新 Console 与 Mac 媒体 Worker；不把本机私人上传音色作为公共预设。
 
 Mac 执行器使用既有 ResidentWorkerBroker 的任务、租约、fencing 和结果回调；仅指定 worker
 领取 MEDIA 类型，不领取 Codex 任务，原 Codex Worker 不领取媒体任务。没有第二个 Studio

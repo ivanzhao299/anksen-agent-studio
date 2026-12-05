@@ -1,3 +1,4 @@
+import { mediaVoicePresets } from './media-voice-presets.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rename, copyFile, stat } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -48,7 +49,7 @@ export class MediaWorkbench {
     if(!input || !Array.isArray(input.fields)||input.fields.length>100)fail('MEDIA_CATALOG_INVALID');
     // Do not project device paths, private local profiles or loading credentials onto the website.
     const fields=input.fields.map(({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason})=>({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason}));
-    await this.mutate(s=>{const next={fields,loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2',operations:Array.isArray(input.operations)?[...new Set(input.operations.filter(x=>operations.has(x)))]:['separate','profile','voice','video']};const previous=s.catalog?{fields:s.catalog.fields,loras:s.catalog.loras??[],model:s.catalog.model,operations:s.catalog.operations??['separate','profile','voice','video']}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
+    await this.mutate(s=>{const next={fields,presets:mediaVoicePresets.filter(p=>input.presets?.some(x=>x.id===p.id)),loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2',operations:Array.isArray(input.operations)?[...new Set(input.operations.filter(x=>operations.has(x)))]:['separate','profile','voice','video']};const previous=s.catalog?{fields:s.catalog.fields,presets:s.catalog.presets??[],loras:s.catalog.loras??[],model:s.catalog.model,operations:s.catalog.operations??['separate','profile','voice','video']}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
   }
   async dashboard(actor) {
     const s=await this.load(),d=await this.broker.dashboard(),runs=Object.values(s.runs).filter(x=>x.owner===this.key(actor));
@@ -60,6 +61,11 @@ export class MediaWorkbench {
     const requestId=id(input.requestId),owner=this.key(actor),taskId='media-'+digest(owner+':'+requestId).slice(0,40);
     return this.mutate(async s=>{
       if(s.runs[taskId])return clone(s.runs[taskId]);
+      if(input.operation==='profile'&&input.presetId){
+        const tasks=(await this.broker.dashboard()).tasks;
+        const existing=Object.values(s.runs).find(r=>r.owner===owner&&r.presetId===input.presetId&&tasks.some(t=>t.taskId===r.taskId&&['QUEUED','LEASED','SUCCEEDED'].includes(t.status)));
+        if(existing)return clone(existing);
+      }
       if(!(await this.device()).online)fail('MEDIA_DEVICE_OFFLINE',503);
       if((await this.broker.dashboard()).tasks.filter(t=>t.kind==='MEDIA'&&['QUEUED','LEASED'].includes(t.status)).length>=4)fail('MEDIA_ADMISSION_LIMIT',429);
       const p=clone(input.parameters??{});if(!p||Array.isArray(p)||typeof p!=='object')fail('MEDIA_PARAMETERS_INVALID');
@@ -67,7 +73,11 @@ export class MediaWorkbench {
       const profile=v=>{const row=this.own(s.runs[id(v)],actor);if(row.operation!=='profile')fail('MEDIA_PROFILE_INVALID');return row.taskId;};
       let spec={operation:input.operation,parameters:p};
       if(input.operation==='separate') spec.blobId=getBlob(input.blobId);
-      if(input.operation==='profile') {
+      if(input.operation==='profile' && input.presetId) {
+        const preset=s.catalog?.presets?.find(x=>x.id===input.presetId);
+        if(!preset)fail('MEDIA_PRESET_UNAVAILABLE');
+        spec={...spec,presetId:preset.id,name:preset.name};
+      } else if(input.operation==='profile') {
         if(!(String(input.name??'').trim().length>=1&&String(input.name).length<=40))fail('MEDIA_PROFILE_NAME_INVALID');
         if(!Number.isFinite(input.start)||!Number.isFinite(input.end)||input.start<0||input.end-input.start<3||input.end-input.start>30)fail('MEDIA_REFERENCE_RANGE_INVALID');
         const b=getBlob(input.blobId);if(s.blobs[b].extension!=='.wav')fail('MEDIA_PROFILE_REQUIRES_WAV');
@@ -93,7 +103,7 @@ export class MediaWorkbench {
         if(!['text','image'].includes(input.mode)||!['1024x576','608x352','576x1024'].includes(input.size)||![56,124,243].includes(input.frames))fail('MEDIA_VIDEO_PARAMETERS_INVALID');
         spec={...spec,prompt:input.prompt,sound:String(input.sound??'').slice(0,2000),mode:input.mode,size:input.size,frames:input.frames,seed:input.seed??-1};if(input.mode==='image')spec.blobId=getBlob(input.blobId);
       }
-      const row={taskId,owner,operation:input.operation,name:String(input.name??input.title??'').slice(0,80),createdAt:this.clock().toISOString(),assets};
+      const row={taskId,owner,...(spec.presetId?{presetId:spec.presetId}:{}),operation:input.operation,name:String(spec.name??input.name??input.title??'').slice(0,80),createdAt:this.clock().toISOString(),assets};
       // Store a deterministic task reference before enqueue; retry resumes the same broker task.
       await this.broker.enqueue({taskId,projectId:actor.projectId,goal:`影音工作台：${input.operation}`,kind:'MEDIA',mode:'GOVERNED_WRITE',approved:true,media:{...spec,owner,assets},requiredWorkerId:this.workerId},{userId:actor.userId});
       s.runs[taskId]=row;return clone(row);
@@ -106,7 +116,7 @@ export class MediaWorkbench {
     const t=await this.workerTask(workerId,taskId,input);if(input.status!=="SUCCEEDED")return;
     const s=await this.load(),r=input.evidence?.media;if(!r||typeof r!=="object")fail('MEDIA_RESULT_REQUIRED');
     const artifact=v=>{const b=s.blobs[id(v)];if(!b||b.taskId!==taskId||b.owner!==t.media.owner)fail('MEDIA_RESULT_ARTIFACT_INVALID');};
-    if(t.media.operation==='profile'){artifact(r.previewBlobId);if(r.referenceSeconds!==t.media.end-t.media.start)fail('MEDIA_REFERENCE_RESULT_INVALID');}
+    if(t.media.operation==='profile'){artifact(r.previewBlobId);if(t.media.presetId?(!Number.isFinite(r.referenceSeconds)||r.referenceSeconds<=0||r.referenceSeconds>30.1):r.referenceSeconds!==t.media.end-t.media.start)fail('MEDIA_REFERENCE_RESULT_INVALID');}
     else if(t.media.operation==='voice'){
       if(r.profileId!==t.media.profileTaskId||r.style!==t.media.style||!Array.isArray(r.variants)||r.variants.length!==(t.media.pair?2:1))fail('MEDIA_VARIANTS_INVALID');
       let success=0;for(const [i,v]of r.variants.entries()){if(v.variant!==(i?'B':'A'))fail('MEDIA_VARIANT_INVALID');if(v.status==='FAILED'){if(typeof v.error!=='string'||v.blobId)fail('MEDIA_VARIANT_INVALID');continue;}if(v.status&&v.status!=='SUCCEEDED'||!Number.isInteger(v.parameters?.seed)||!Number.isFinite(v.duration)||v.duration<=0)fail('MEDIA_VARIANT_INVALID');artifact(v.blobId);success++;}if(!success||Boolean(r.partial)!==r.variants.some(v=>v.status==='FAILED'))fail('MEDIA_VARIANTS_INVALID');
