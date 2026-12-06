@@ -40,6 +40,12 @@ let localModelHealthTimer = null;
 // Cached runtime health so "auto" can pick a runtime that actually works without blocking plan creation.
 const runtimeHealth = { localModel: { available: false, model: null, checkedAt: null }, blocked: new Map() };
 const runtimeBlockMs = 30 * 60 * 1000;
+// Workspace development: queued for the Mac worker that holds the module worktree.
+let workspaceDevBridge = null;
+const workspaceDevTimeoutMs = 35 * 60 * 1000;
+export function setWorkspaceDevBridge(bridge) {
+  workspaceDevBridge = bridge && typeof bridge.submitDevelop === "function" && typeof bridge.task === "function" ? bridge : null;
+}
 export function setLocalModelBridge(bridge) {
   localModelBridge = bridge && typeof bridge.status === "function" && typeof bridge.submit === "function" && typeof bridge.task === "function" ? bridge : null;
   if (localModelHealthTimer) clearInterval(localModelHealthTimer);
@@ -779,6 +785,10 @@ function normalizeRequestedAgent(input = {}) {
 
 function resolveExecutionAgent(input = {}) {
   const requested = normalizeRequestedAgent(input);
+  if (normalizeWorkspaceMode(input) === "develop") {
+    const effective = requested === "claude-code" ? "claude-code" : "codex-cli";
+    return { requested, effective, fallback: requested !== "auto" && requested !== effective, direct_cli: true };
+  }
   if (selectableAgentRuntimeIds.has(requested)) {
     return {
       requested,
@@ -800,6 +810,7 @@ function inferWorkspaceActionId(input = {}) {
   const requestedAgent = normalizeRequestedAgent(input);
   const hasAttachments = Array.isArray(input.attachments) && input.attachments.length > 0;
   if (mode === "plan_only") return "goal-plan";
+  if (mode === "develop") return "agent-real-plan";
   if (mode === "agent") return "agent-real-plan";
   if (hasAttachments) return "agent-real-plan";
   if (selectableAgentRuntimeIds.has(requestedAgent)) return "agent-real-plan";
@@ -1088,6 +1099,20 @@ function realAgentCommandFor(input, attachments = []) {
   const goal = safeGoal(input.goal);
   const projectId = normalizeProject(input.project_id);
   const username = input.username || input.user || "owner";
+  if (input.workspace_dev_authorized === true && normalizeWorkspaceMode(input) === "develop") {
+    const runtime = agent === "claude-code" ? "claude-code" : "codex-cli";
+    return {
+      command: "workspace-dev-bridge",
+      bridge: "workspace-dev",
+      args: [],
+      runtime,
+      goal: String(input.goal ?? "").trim().slice(0, 8000),
+      project_id: String(input.workspace_project ?? ""),
+      module_id: String(input.workspace_module_id ?? ""),
+      username,
+      display: `${runtimeDisplayName(runtime)}（Mac 工作区 ${input.workspace_project}/${input.workspace_module_id}，可改文件，提交需批准）`
+    };
+  }
   if (agent === localModelRuntimeId) {
     return {
       command: "local-model-bridge",
@@ -1387,6 +1412,54 @@ async function localModelStatus() {
   } catch (error) {
     return { available: false, model: null, reason: String(error?.code ?? error?.message ?? "status_failed") };
   }
+}
+
+const workspaceStatusLabel = { QUEUED: "排队中，等待 Mac 工作区主机领取", LEASED: "Mac 已领取" };
+// Same child-process shape as the local model bridge, for a governed workspace development task.
+function startWorkspaceDevChild(command) {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.pid = undefined;
+  child.killed = false;
+  let finished = false;
+  const finish = (code, signal = null) => {
+    if (finished) return;
+    finished = true;
+    child.stdout.end();
+    child.stderr.end();
+    setImmediate(() => child.emit("close", code, signal));
+  };
+  child.kill = (signal = "SIGTERM") => { child.killed = true; finish(null, signal); return true; };
+  (async () => {
+    try {
+      const task = await workspaceDevBridge.submitDevelop({ projectId: command.project_id, moduleId: command.module_id, runtime: command.runtime, goal: command.goal, userId: command.username });
+      child.stdout.write(`Mac 工作区：已提交到 ${command.project_id}/${command.module_id}，等待 Mac 领取\n`);
+      let last = "";
+      while (!finished) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 2000));
+        if (finished) return;
+        const state = await workspaceDevBridge.task(task.taskId);
+        if (!state) { child.stderr.write("开发任务记录丢失。\n"); finish(1); return; }
+        const stage = state.progressStage || workspaceStatusLabel[state.status] || state.status;
+        if (stage !== last && !["SUCCEEDED", "FAILED"].includes(state.status)) { child.stdout.write(`Mac 工作区：${stage}\n`); last = stage; }
+        if (state.status === "SUCCEEDED" || state.status === "FAILED") {
+          const dev = state.result?.evidence?.workspaceDev ?? {};
+          child.workspaceDev = { taskId: state.taskId, ...dev, committable: state.status === "SUCCEEDED" && Array.isArray(dev.files) && dev.files.length > 0 };
+          const summary = String(state.result?.summary ?? "").trim();
+          if (state.status === "FAILED") { child.stderr.write(`${summary || dev.error || "开发任务失败"}\n`); finish(1); return; }
+          child.stdout.write(`${summary || "Agent 已完成，没有返回说明。"}\n`);
+          finish(0);
+          return;
+        }
+      }
+    } catch (error) {
+      if (finished) return;
+      child.stderr.write(`${error?.code ?? error?.message ?? "WORKSPACE_DEV_FAILED"}\n`);
+      finish(1);
+    }
+  })();
+  return child;
 }
 
 // Presents a broker-backed local model request as a child process so the existing
@@ -2376,7 +2449,7 @@ function publicRun(run) {
 }
 
 // The answer shown to people: complete output (not the 30-line summary) without transport/progress lines.
-const answerBridgeLinePattern = /^(本机模型 \S+ 已接收任务|本机模型状态：)/;
+const answerBridgeLinePattern = /^(本机模型 \S+ 已接收任务|本机模型状态：|Mac 工作区：)/;
 const answerStageLinePattern = /^阶段\s*\d+\s*\/\s*\d+\s*[：:]/;
 const answerFooterPattern = /^\[本机模型 ([^，\]]+)，输入 (\d+) tokens，输出 (\d+) tokens，用时 ([\d.]+)s\]$/;
 const answerFinalStagePattern = /^阶段\s*(\d+)\s*\/\s*(\d+)\s*[：:]/;
@@ -2705,7 +2778,19 @@ async function runConversationCommand(runId, input, command) {
   run.timeline = runTimeline(run.status, run.result.status);
   await persistConversationRun(run);
 
-  if (run.plan.action_id === "agent-real-plan") {
+  if (command.bridge === "workspace-dev") {
+    const online = workspaceDevBridge ? await workspaceDevBridge.online(command.project_id, command.module_id) : null;
+    if (!online) {
+      run.status = "FAIL";
+      run.phase = "failed";
+      run.result = { status: "FAIL", exit_code: null, stdout_summary: "", stderr_summary: "Mac 工作区主机离线或该模块未登记，未执行任何修改。" };
+      run.messages.push({ role: "assistant", content: `执行失败：${run.result.stderr_summary}`, at: new Date().toISOString(), phase: "failed" });
+      pushTranscriptLine(run, "stderr", run.result.stderr_summary);
+      run.timeline = runTimeline(run.status, run.result.status);
+      await persistConversationRun(run);
+      return;
+    }
+  } else if (run.plan.action_id === "agent-real-plan") {
     const runtimeCommand = command.command;
     const knownBlock = runtimeBlocked(run.plan.agent);
     if (knownBlock && run.plan.agent !== localModelRuntimeId) {
@@ -2722,7 +2807,9 @@ async function runConversationCommand(runId, input, command) {
     }
   }
 
-  const child = command.bridge === "local-model"
+  const child = command.bridge === "workspace-dev"
+    ? startWorkspaceDevChild(command)
+    : command.bridge === "local-model"
     ? startLocalModelChild(command)
     : spawn(command.command, command.args, {
       cwd: repoRoot,
@@ -2746,7 +2833,7 @@ async function runConversationCommand(runId, input, command) {
     run.result = {
       status: "FAIL",
       exit_code: null,
-      stdout_summary: summarizeStdout(run.stdout) || "命令超过 180 秒仍未完成，已自动停止，避免页面长时间无反馈。",
+      stdout_summary: summarizeStdout(run.stdout) || (command.bridge === "workspace-dev" ? "开发任务超过 35 分钟仍未完成，已停止等待。Mac 上的任务可能仍在收尾，请稍后查看模块工作区。" : "命令超过 180 秒仍未完成，已自动停止，避免页面长时间无反馈。"),
       stderr_summary: summarizeStdout(run.stderr) || "TIMEOUT"
     };
     run.messages.push({
@@ -2763,7 +2850,7 @@ async function runConversationCommand(runId, input, command) {
     delete run.heartbeat;
     delete run.timeout;
     await persistConversationRun(run);
-  }, actionTimeoutMs);
+  }, command.bridge === "workspace-dev" ? workspaceDevTimeoutMs : actionTimeoutMs);
 
   run.heartbeat = setInterval(() => {
     if (run.status !== "RUNNING") return;
@@ -2790,7 +2877,7 @@ async function runConversationCommand(runId, input, command) {
     appendTranscript(run, "stderr", chunk);
     run.result.stderr_summary = summarizeStdout(run.stderr);
     run.updated_at = new Date().toISOString();
-    if (!run.fatal && run.plan.action_id === "agent-real-plan") {
+    if (!run.fatal && run.plan.action_id === "agent-real-plan" && command.bridge !== "workspace-dev") {
       const reason = fatalRuntimeReason(chunk.toString("utf8"));
       if (reason) {
         run.fatal = { agent: run.plan.agent, reason };
@@ -2869,6 +2956,7 @@ async function runConversationCommand(runId, input, command) {
       stdout_summary: fallbackSummary || summarizeStdout(run.stdout),
       stderr_summary: summarizeStdout(run.stderr)
     };
+    if (child.workspaceDev) commandResult.workspace_dev = child.workspaceDev;
     run.smart_park = finishSmartParkPlan(run.plan, commandResult);
     run.status = commandResult.status;
     run.phase = commandResult.status === "PASS" ? "reported" : (commandResult.status === "NEEDS_APPROVAL" ? "approval" : "failed");

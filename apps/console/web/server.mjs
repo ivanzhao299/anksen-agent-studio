@@ -36,6 +36,7 @@ import { BusinessOutcomeCenter } from "../../../packages/domain-center/lib/busin
 import { AutonomousDevelopmentJobs } from "../../../packages/orchestrator-core/lib/autonomous-development-jobs.mjs";
 import { assessAutonomousDevelopmentReadiness } from "../../../packages/orchestrator-core/lib/autonomous-development-readiness.mjs";
 import { bearerToken, ResidentWorkerBroker, tokenMatches } from "../../../packages/orchestrator-core/lib/resident-worker-broker.mjs";
+import { WorkspaceDevBridge, workspaceDevAccess, workspaceDevCapabilities, publicWorkspaceTask } from "./workspace-dev.mjs";
 import { createBusinessApplicationRuntime } from "../../../packages/domain-center/lib/business-database.mjs";
 import { PostgresGrowthDeliveryStore } from "../../../packages/domain-center/lib/postgres-growth-delivery-store.mjs";
 import { PostgresGrowthIdentityReviewStore } from "../../../packages/domain-center/lib/postgres-growth-identity-review-store.mjs";
@@ -85,6 +86,7 @@ import {
   getRuntimeIdentityUsage,
   latestActionLog,
   setLocalModelBridge,
+  setWorkspaceDevBridge,
   startConversationAction
 } from "./action-server.mjs";
 
@@ -172,6 +174,8 @@ const residentWorkerBroker = new ResidentWorkerBroker({
 });
 const capabilityResourceRegistry=new CapabilityResourceRegistry({repoRoot});
 const mediaWorkbench = new MediaWorkbench({ repoRoot, broker: residentWorkerBroker, enabled: process.env.STUDIO_MEDIA_WORKBENCH_ENABLED === "true", workerId: process.env.STUDIO_MEDIA_WORKER_ID ?? "mac-media-1", projectIds: String(process.env.STUDIO_MEDIA_PROJECT_IDS ?? "").split(",").filter(Boolean) });
+const workspaceDevBridge = new WorkspaceDevBridge({ broker: residentWorkerBroker, enabled: process.env.STUDIO_WORKSPACE_DEV_ENABLED === "true" });
+setWorkspaceDevBridge(workspaceDevBridge);
 setLocalModelBridge({ status: () => mediaWorkbench.localModel(), submit: input => mediaWorkbench.submitChat(input), task: taskId => mediaWorkbench.chatTask(taskId) });
 setInterval(() => autonomousPortfolio.tick().catch((error) => console.error("portfolio tick failed", error?.code ?? error?.message ?? error)), 30000).unref();
 const identityRuntime = await loadIdentityRuntimeConfig();
@@ -963,8 +967,47 @@ const server = createServer(async (request, response) => {
       }
       return;
     }
+    if (pathname === "/api/workspace-dev/modules" && request.method === "GET") {
+      const access = workspaceDevAccess(accessContext, { enabled: workspaceDevBridge.enabled });
+      sendJson(response, 200, { enabled: workspaceDevBridge.enabled, canDevelop: access.allowed, canCommit: workspaceDevAccess(accessContext, { enabled: workspaceDevBridge.enabled, capability: workspaceDevCapabilities.commit }).allowed, reason: access.reason ?? null, modules: access.allowed ? await workspaceDevBridge.modules(accessContext) : [] });
+      return;
+    }
+    const workspaceTaskMatch = pathname.match(/^\/api\/workspace-dev\/tasks\/([^/]+)$/);
+    if (workspaceTaskMatch && request.method === "GET") {
+      const task = await workspaceDevBridge.task(decodeURIComponent(workspaceTaskMatch[1]));
+      const access = workspaceDevAccess(accessContext, { enabled: workspaceDevBridge.enabled, projectId: task?.projectId });
+      if (!task || task.kind !== "WORKSPACE_DEV" || !access.allowed) { sendJson(response, task ? 403 : 404, { status: task ? access.status : "NOT_FOUND" }); return; }
+      sendJson(response, 200, publicWorkspaceTask(task)); return;
+    }
+    if (pathname === "/api/workspace-dev/commit" && request.method === "POST") {
+      if (!requireSameOrigin(request)) { sendJson(response, 403, { status: "BLOCKED", reason: "Same-origin confirmation is required." }); return; }
+      const body = await readJsonBody(request), run = await getConversationAction(String(body.run_id ?? ""));
+      const taskId = run?.result?.workspace_dev?.taskId;
+      const parent = taskId ? await workspaceDevBridge.task(taskId) : null;
+      const access = workspaceDevAccess(accessContext, { enabled: workspaceDevBridge.enabled, projectId: parent?.projectId, capability: workspaceDevCapabilities.commit });
+      if (!run || !parent || !canReadAgentRecord(accessContext, run)) { sendJson(response, 404, { status: "NOT_FOUND", reason: "找不到这次开发任务。" }); return; }
+      if (!access.allowed) { sendJson(response, 403, access); return; }
+      const goal = String(run.plan?.goal_summary ?? parent.goal ?? "").replace(/\s+/g, " ").trim();
+      const message = String(body.message ?? "").trim() || `Studio: ${goal.slice(0, 72)}`;
+      try { sendJson(response, 202, publicWorkspaceTask(await workspaceDevBridge.submitCommit({ parent, message, userId: accessContext.user?.username ?? accessContext.user?.user_id }))); }
+      catch (error) { sendJson(response, 409, { status: error.code ?? "WORKSPACE_COMMIT_REJECTED", reason: error.code === "WORKSPACE_NOTHING_TO_COMMIT" ? "这次没有可提交的改动。" : "这次开发结果不能提交。" }); }
+      return;
+    }
     if (request.method === "POST" && pathname === "/api/actions/start") {
-      sendJson(response, 202, await startConversationAction(await readJsonBody(request), {
+      const startBody = await readJsonBody(request);
+      delete startBody.workspace_dev_authorized;
+      if (startBody.workspace_mode === "develop") {
+        if (!requireSameOrigin(request)) { sendJson(response, 403, { status: "BLOCKED", reason: "Same-origin confirmation is required." }); return; }
+        const [projectId, moduleId] = String(startBody.workspace_module ?? "").split("/");
+        const access = workspaceDevAccess(accessContext, { enabled: workspaceDevBridge.enabled, projectId });
+        if (!access.allowed) { sendJson(response, 403, access); return; }
+        if (!projectId || !moduleId || !(await workspaceDevBridge.modules(accessContext)).some(item => item.projectId === projectId && item.moduleId === moduleId)) { sendJson(response, 409, { status: "WORKSPACE_MODULE_OFFLINE", reason: "所选模块不可用：Mac 工作区主机离线，或该模块未登记。" }); return; }
+        startBody.workspace_dev_authorized = true;
+        startBody.workspace_project = projectId;
+        startBody.workspace_module_id = moduleId;
+        startBody.project_id = projectId;
+      }
+      sendJson(response, 202, await startConversationAction(startBody, {
         session_token: sessionToken,
         user_context: accessContext,
         access_bundle: accessBundle,

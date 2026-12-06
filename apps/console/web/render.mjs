@@ -174,7 +174,8 @@ function workspaceModeOptions() {
   return [
     formOption("auto", "自动", true),
     formOption("agent", "指定 Agent"),
-    formOption("plan_only", "只生成计划")
+    formOption("plan_only", "只生成计划"),
+    formOption("develop", "开发（改 Mac 工作区）")
   ].join("");
 }
 
@@ -422,6 +423,7 @@ function actionWorkbench(data, title = "ANKSEN 工作站") {
           <input id="action-attachments" type="file" multiple accept="image/*,.pdf,.txt,.md,.json,.csv,.log,.doc,.docx,.xls,.xlsx" hidden>
           <div><label class="sr-only" for="action-project">项目</label><select id="action-project" title="项目">${projectOptions.join("")}</select></div>
           <div><label class="sr-only" for="action-mode">模式</label><select id="action-mode" title="模式">${workspaceModeOptions()}</select></div>
+          <div class="cc-module" hidden><label class="sr-only" for="action-module">模块</label><select id="action-module" title="模块"></select></div>
           <div><label class="sr-only" for="action-agent">Agent</label><select id="action-agent" title="Agent">${aiAgentOptions()}</select></div>
           <input type="hidden" id="action-type" value="workspace-default">
           <input type="hidden" id="proposal-task-id" value="">
@@ -929,6 +931,10 @@ function interactiveScript() {
   const proposalTask = document.getElementById("proposal-task-id");
   const modeSelect = document.getElementById("action-mode");
   const agent = document.getElementById("action-agent");
+  const moduleSelect = document.getElementById("action-module");
+  const moduleField = moduleSelect ? moduleSelect.closest(".cc-module") : null;
+  const workspaceCommits = new Map();
+  let workspaceModules = [];
   const projectConnectId = document.getElementById("project-connect-id");
   const projectConnectName = document.getElementById("project-connect-name");
   const projectConnectSource = document.getElementById("project-connect-source");
@@ -1214,6 +1220,8 @@ function interactiveScript() {
       if (event.target && event.target.classList && event.target.classList.contains("answer-analysis")) analysisOpen = event.target.open;
     }, true);
     conversationStream.addEventListener("click", (event) => {
+      const commitButton = event.target && event.target.closest ? event.target.closest("[data-workspace-commit]") : null;
+      if (commitButton && lastRenderedRecord && lastRenderedRecord.run_id) { approveWorkspaceCommit(lastRenderedRecord); return; }
       const button = event.target && event.target.closest ? event.target.closest("[data-copy-answer]") : null;
       if (!button || !lastRenderedRecord) return;
       const text = studioConversation.answerText(lastRenderedRecord);
@@ -1221,6 +1229,73 @@ function interactiveScript() {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { button.textContent = "复制失败"; });
     });
     setInterval(() => studioConversation.tickElapsed(conversationStream), 1000);
+  }
+
+  // Development mode: pick a module the Mac worker offers, then approve the commit after reviewing changes.
+  async function approveWorkspaceCommit(record) {
+    const runId = record.run_id;
+    workspaceCommits.set(runId, { status: "QUEUED" });
+    renderConversation(record);
+    try {
+      let task = await postJson("/api/workspace-dev/commit", { run_id: runId });
+      while (task && task.status !== "SUCCEEDED" && task.status !== "FAILED") {
+        await new Promise((done) => setTimeout(done, 1500));
+        const response = await fetch("/api/workspace-dev/tasks/" + encodeURIComponent(task.taskId));
+        task = await response.json();
+      }
+      const dev = task.workspaceDev || {};
+      workspaceCommits.set(runId, { status: task.status, sha: dev.sha || "", summary: task.summary || "", error: task.status === "FAILED" ? (task.summary || dev.error || "") : "" });
+    } catch (error) {
+      workspaceCommits.set(runId, { status: "FAILED", error: String(error && error.message ? error.message : error) });
+    }
+    if (lastRenderedRecord && lastRenderedRecord.run_id === runId) renderConversation(lastRenderedRecord);
+  }
+
+  function fillModules() {
+    if (!moduleSelect) return;
+    const rows = workspaceModules;
+    const previous = moduleSelect.value;
+    moduleSelect.innerHTML = rows.length
+      ? rows.map((item) => {
+        const value = item.projectId + "/" + item.moduleId;
+        const label = item.projectId + " · " + item.moduleId + (item.busy ? "（忙）" : "");
+        return '<option value="' + escapeClient(value) + '">' + escapeClient(label) + "</option>";
+      }).join("")
+      : '<option value="">Mac 工作区离线</option>';
+    if (rows.some((item) => item.projectId + "/" + item.moduleId === previous)) moduleSelect.value = previous;
+  }
+
+  function applyWorkspaceMode() {
+    const developing = Boolean(modeSelect && modeSelect.value === "develop");
+    if (moduleField) moduleField.hidden = !developing;
+    const projectField = project ? project.closest("div") : null;
+    if (projectField) projectField.hidden = developing;
+    if (developing && agent && agent.value !== "codex-cli" && agent.value !== "claude-code") agent.value = "codex-cli";
+    if (developing) fillModules();
+    if (goal) goal.placeholder = developing ? "要改什么？Agent 会在所选模块的 Mac 工作区里修改和测试，提交前由你审阅差异" : "描述目标、背景、约束和完成标准……";
+  }
+
+  async function loadWorkspaceModules() {
+    if (!modeSelect) return;
+    try {
+      const response = await fetch("/api/workspace-dev/modules");
+      const value = response.ok ? await response.json() : null;
+      if (!value || !value.canDevelop) {
+        const option = modeSelect.querySelector('option[value="develop"]');
+        if (option) option.remove();
+        return;
+      }
+      workspaceModules = Array.isArray(value.modules) ? value.modules : [];
+      fillModules();
+    } catch (error) {
+      const option = modeSelect.querySelector('option[value="develop"]');
+      if (option) option.remove();
+    }
+  }
+  if (modeSelect && moduleSelect) {
+    modeSelect.addEventListener("change", applyWorkspaceMode);
+    loadWorkspaceModules();
+    setInterval(() => { if (modeSelect.value === "develop") loadWorkspaceModules(); }, 30000);
   }
 
   const ccShell = document.querySelector('[data-workstation="personal-ai"]');
@@ -1287,12 +1362,26 @@ function interactiveScript() {
     conversationStream.scrollTop = conversationStream.scrollHeight;
   }
 
+  // A reload forgets client state: look up whether this run's changes were already committed.
+  function syncWorkspaceCommit(record) {
+    const dev = record && record.result && record.result.workspace_dev;
+    if (!dev || !dev.committable || !record.run_id || workspaceCommits.has(record.run_id)) return;
+    workspaceCommits.set(record.run_id, null);
+    fetch("/api/workspace-dev/tasks/" + encodeURIComponent(dev.taskId + "-commit")).then((response) => response.ok ? response.json() : null).then((task) => {
+      if (!task) return;
+      const info = task.workspaceDev || {};
+      workspaceCommits.set(record.run_id, { status: task.status === "QUEUED" || task.status === "LEASED" ? "QUEUED" : task.status, sha: info.sha || "", summary: task.summary || "", error: task.status === "FAILED" ? (task.summary || "") : "" });
+      if (lastRenderedRecord && lastRenderedRecord.run_id === record.run_id) renderConversation(lastRenderedRecord);
+    }).catch(() => {});
+  }
+
   function renderConversation(record) {
     if (!conversationStream) return;
+    syncWorkspaceCommit(record);
     if (studioConversation) {
       lastRenderedRecord = record;
       const attachments = Array.isArray(record?.plan?.attachments) ? record.plan.attachments : [];
-      paintStream(studioConversation.renderTurn(record || {}, { processOpen, analysisOpen, attachmentsHtml: attachments.length ? renderAttachmentBlock(attachments, record?.run_id) : "" }));
+      paintStream(studioConversation.renderTurn(record || {}, { processOpen, analysisOpen, workspaceCommit: record && record.run_id ? workspaceCommits.get(record.run_id) : null, attachmentsHtml: attachments.length ? renderAttachmentBlock(attachments, record?.run_id) : "" }));
       return;
     }
     const messages = Array.isArray(record && record.messages) ? record.messages : [];
@@ -1374,6 +1463,7 @@ function interactiveScript() {
       action_id: effectiveActionId,
       task_id: proposalTask && String(effectiveActionId).startsWith("proposal-") ? proposalTask.value : "",
       workspace_mode: modeSelect ? modeSelect.value : "auto",
+      workspace_module: modeSelect && modeSelect.value === "develop" && moduleSelect ? moduleSelect.value : "",
       agent: agent ? agent.value : "auto",
       attachments: selectedAttachments.map((attachment) => ({
         name: attachment.name,
@@ -2850,6 +2940,22 @@ function shell(content, activeId, model, data, auth, releaseSha) {
     .conversation-stream .answer-analysis summary { min-height:32px; display:flex; align-items:center; color:var(--theme-text-soft,#656773); font-size:13px; cursor:pointer; }
     .conversation-stream .answer-analysis-body { margin-top:4px; padding:10px 12px; border-radius:10px; background:var(--theme-surface-soft,#f5f6fa); font-size:14px; color:var(--theme-text-soft,#656773); }
     .conversation-stream .answer-process { margin-top:10px; }
+    .conversation-stream .answer-workspace { margin-top:14px; padding:12px 14px; border:1px solid var(--theme-border,#e6e7ec); border-radius:10px; font-size:13px; }
+    .conversation-stream .answer-workspace .ws-head { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:baseline; font-weight:600; }
+    .conversation-stream .answer-workspace .ws-branch, .conversation-stream .answer-workspace .ws-pull { font-weight:400; color:var(--theme-text-faint,#8b8d98); font-size:12px; }
+    .conversation-stream .answer-workspace .ws-files { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:4px; }
+    .conversation-stream .answer-workspace .ws-files li { display:flex; justify-content:space-between; gap:12px; min-width:0; }
+    .conversation-stream .answer-workspace .ws-files code { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .conversation-stream .answer-workspace .ws-delta { flex:none; font-variant-numeric:tabular-nums; font-size:12px; }
+    .conversation-stream .answer-workspace .ws-delta .add { color:#1f8a4c; font-weight:500; }
+    .conversation-stream .answer-workspace .ws-delta .del { color:#c2410c; font-weight:500; }
+    .conversation-stream .answer-workspace .ws-warn { color:#b45309; margin:10px 0 0; }
+    .conversation-stream .answer-workspace .ws-done, .conversation-stream .answer-workspace .ws-pending, .conversation-stream .answer-workspace .ws-empty { margin:10px 0 0; color:var(--theme-text-faint,#8b8d98); }
+    .conversation-stream .answer-workspace .ws-diff { margin-top:10px; }
+    .conversation-stream .answer-workspace .ws-diff pre { max-height:420px; overflow:auto; }
+    .conversation-stream .answer-workspace .ws-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:12px; color:var(--theme-text-faint,#8b8d98); font-size:12px; }
+    .conversation-stream .answer-workspace .ws-commit { padding:6px 14px; border-radius:8px; border:0; background:var(--theme-accent,#5b5ce2); color:#fff; font-weight:600; cursor:pointer; min-height:auto; }
+    .conversation-stream .answer-workspace .ws-commit:focus-visible { outline:2px solid var(--theme-accent,#5b5ce2); outline-offset:2px; }
     .conversation-stream .answer-process summary { min-height:32px; display:flex; align-items:center; color:var(--theme-text-faint,#8b8d98); font-size:13px; cursor:pointer; }
     .conversation-stream .answer-process-log { max-height:300px; overflow:auto; margin-top:6px; padding:10px 12px; border-radius:10px; background:var(--theme-surface-soft,#f5f6fa); }
     .conversation-stream .answer-process-log .terminal-line { font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--theme-text-soft,#656773); }
@@ -2889,6 +2995,7 @@ function shell(content, activeId, model, data, auth, releaseSha) {
     .page-dashboard [data-workstation="personal-ai"] .attachment-list { margin:0 0 8px; }
     .page-dashboard [data-workstation="personal-ai"] .cc-controls { display:flex; align-items:center; gap:4px; margin:6px 0 0; padding:0; border:0; grid-template-columns:none; }
     .page-dashboard [data-workstation="personal-ai"] .cc-controls > div { display:block; min-width:0; }
+    .page-dashboard [data-workstation="personal-ai"] .cc-controls > div[hidden] { display:none; }
     .page-dashboard [data-workstation="personal-ai"] .cc-controls select { width:auto; max-width:170px; min-height:30px; padding:4px 24px 4px 8px; border:0; border-radius:8px; background-color:transparent; color:var(--theme-text-soft); font-size:13px; box-shadow:none; text-overflow:ellipsis; cursor:pointer; }
     .page-dashboard [data-workstation="personal-ai"] .cc-controls select:hover, .page-dashboard [data-workstation="personal-ai"] .cc-controls select:focus-visible { background-color:var(--theme-surface-soft); color:var(--theme-text); }
     .page-dashboard [data-workstation="personal-ai"] .cc-spacer { flex:1 1 auto; }
@@ -2908,7 +3015,7 @@ function shell(content, activeId, model, data, auth, releaseSha) {
     .page-dashboard [data-workstation="personal-ai"] .cc-details-close { display:none; }
     .page-dashboard [data-workstation="personal-ai"] .advanced-config .timeline-label, .page-dashboard [data-workstation="personal-ai"] .advanced-config .timeline-state { display:inline-block; margin:0 8px 8px 0; }
     .page-dashboard [data-workstation="personal-ai"] .advanced-config .flow-rail { display:flex; flex-wrap:wrap; gap:4px 6px; }
-    @media (pointer:fine) { html[data-theme] .page-dashboard [data-workstation="personal-ai"] .cc-controls select:is(#action-project,#action-mode,#action-agent) { height:30px; min-height:30px; } }
+    @media (pointer:fine) { html[data-theme] .page-dashboard [data-workstation="personal-ai"] .cc-controls select:is(#action-project,#action-mode,#action-module,#action-agent) { height:30px; min-height:30px; } }
     html[data-theme] .page-dashboard [data-workstation="personal-ai"] .cc-controls select { margin:0; padding:4px 24px 4px 8px; border:0; background-color:transparent; color:var(--theme-text-soft); }
     html[data-theme] .page-dashboard [data-workstation="personal-ai"] .cc-controls select:hover, html[data-theme] .page-dashboard [data-workstation="personal-ai"] .cc-controls select:focus-visible { background-color:var(--theme-surface-soft); color:var(--theme-text); }
     html[data-theme] .page-dashboard [data-workstation="personal-ai"] .goal-box { min-height:44px; border:0; background:transparent; box-shadow:none; }

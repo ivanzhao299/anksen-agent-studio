@@ -2,7 +2,7 @@
 // Answer first: one readable answer block with live status; the execution process stays available on demand.
 (function (root) {
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[char]);
-  const bridgeLine = /^(本机模型 \S+ 已接收任务|本机模型状态：)/;
+  const bridgeLine = /^(本机模型 \S+ 已接收任务|本机模型状态：|Mac 工作区：)/;
   const stageLine = /^阶段\s*(\d+)\s*\/\s*(\d+)\s*[：:]\s*(.*)$/;
   const footerLine = /^\[本机模型 ([^，\]]+)，输入 (\d+) tokens，输出 (\d+) tokens，用时 ([\d.]+)s\]$/;
   const heartbeatLine = /^(Agent 正在继续输出|Agent 已启动|命令已启动|已通过 Governance Gate)/;
@@ -85,6 +85,7 @@
       const text = String(entry.content ?? "").trim();
       if (!text || heartbeatLine.test(text) || entry.source === "stderr") continue;
       if (text.startsWith("本机模型状态：")) return text.slice("本机模型状态：".length);
+      if (text.startsWith("Mac 工作区：")) return text.slice("Mac 工作区：".length);
       if (/已接收任务/.test(text)) return "已提交给本机模型";
       if (entry.source === "system" && !/运行时错误输出已折叠/.test(text)) return text;
       if (entry.source === "stdout") break;
@@ -123,7 +124,9 @@
   }
 
   function inline(text) {
+    // Agents link local file paths ([README.md](/abs/path:5)); those targets mean nothing in the browser, keep the label.
     return escapeHtml(text)
+      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, "$1")
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   }
@@ -205,6 +208,29 @@
 
   const stateLabels = { running: "正在处理", pass: "已完成", fail: "未完成", approval: "需要你确认", cancelled: "已取消" };
 
+  const pullText = { "up-to-date": "已是远端最新", "fast-forwarded": "已快进拉取远端最新代码", "local-ahead": "本地领先远端（未推送的提交）", diverged: "本地与远端分叉，未自动合并", blocked: "远端有更新，但被未提交改动挡住，未拉取", failed: "拉取远端失败，使用本地现状", skipped: "未登记远端分支，未拉取" };
+  // Workspace development result: what changed in the module worktree, and the approval to commit it.
+  function workspaceBlock(record, commitState) {
+    const dev = record && record.result && record.result.workspace_dev;
+    if (!dev || dev.op !== "develop") return "";
+    const files = Array.isArray(dev.files) ? dev.files : [];
+    const stat = new Map((Array.isArray(dev.stat) ? dev.stat : []).map((row) => [row.path, row]));
+    const head = `<div class="ws-head"><span>${escapeHtml(dev.projectId || "")} / ${escapeHtml(dev.moduleId || "")}</span><span class="ws-branch">${escapeHtml(dev.branch || "")}</span>${dev.pull && pullText[dev.pull.status] ? `<span class="ws-pull">${escapeHtml(pullText[dev.pull.status])}</span>` : ""}</div>`;
+    const list = files.length
+      ? `<ul class="ws-files">${files.map((file) => { const row = stat.get(file.path) || {}; return `<li><code>${escapeHtml(file.path)}</code><span class="ws-delta"><b class="add">+${Number(row.added || 0)}</b> <b class="del">−${Number(row.removed || 0)}</b></span></li>`; }).join("")}</ul>`
+      : '<p class="ws-empty">这次没有改动文件。</p>';
+    const warn = Array.isArray(dev.touchedPreexisting) && dev.touchedPreexisting.length
+      ? `<p class="ws-warn">Agent 改到了原本就有未提交改动的文件，这些文件不会被提交：${dev.touchedPreexisting.map((path) => `<code>${escapeHtml(path)}</code>`).join("、")}</p>` : "";
+    const diff = dev.diff ? `<details class="ws-diff"><summary>查看差异${dev.diffTruncated ? "（已截断）" : ""}</summary><pre class="answer-code"><code>${escapeHtml(dev.diff)}</code></pre></details>` : "";
+    let action = "";
+    const state = commitState || {};
+    if (state.status === "SUCCEEDED") action = `<p class="ws-done">已提交 <code>${escapeHtml(String(state.sha || "").slice(0, 8))}</code> 到 ${escapeHtml(dev.branch || "")}，未推送。</p>`;
+    else if (state.status === "FAILED" || state.error) action = `<p class="ws-warn">提交没有完成：${escapeHtml(state.error || state.summary || "")}</p>${dev.committable ? '<button type="button" class="ws-commit" data-workspace-commit>重试提交</button>' : ""}`;
+    else if (state.status) action = `<p class="ws-pending">正在提交…</p>`;
+    else if (dev.committable) action = '<div class="ws-actions"><button type="button" class="ws-commit" data-workspace-commit>批准提交</button><span>只提交上面列出的文件，不推送。</span></div>';
+    return `<section class="answer-workspace" aria-label="工作区改动">${head}${list}${warn}${diff}${action}</section>`;
+  }
+
   function renderTurn(record, options = {}) {
     const state = stateOf(record);
     const messages = Array.isArray(record && record.messages) ? record.messages : [];
@@ -240,6 +266,7 @@
       state === "running" ? `<div class="answer-progress"><span class="answer-pulse" aria-hidden="true"></span><span>${escapeHtml(currentStep(record))}</span>${stage ? `<span class="answer-steps" aria-label="第 ${stage.index} 步，共 ${stage.total} 步">${Array.from({ length: stage.total }, (_, index) => `<i class="${index < stage.index ? "done" : ""}"></i>`).join("")}</span>` : ""}</div>` : "",
       notice ? `<div class="answer-notice">${escapeHtml(notice)}</div>` : "",
       body,
+      workspaceBlock(record, options.workspaceCommit),
       analysis && !drafting ? `<details class="answer-analysis"${options.analysisOpen ? " open" : ""}><summary>分析过程</summary><div class="answer-body answer-analysis-body">${markdown(analysis)}</div></details>` : "",
       state !== "running" && (answer || metaParts.length) ? `<div class="answer-meta"><span>${escapeHtml(metaParts.join(" · "))}</span>${answer ? '<button type="button" class="answer-copy" data-copy-answer>复制回答</button>' : ""}</footer>` : "",
       processCount ? `<details class="answer-process"${options.processOpen ? " open" : ""}><summary>执行过程 · ${processCount} 条记录</summary><div class="answer-process-log">${processHtml(record)}</div></details>` : "",
