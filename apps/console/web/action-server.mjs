@@ -1486,7 +1486,7 @@ async function completeFatalRuntimeFallback(run, input, failedAgent, reason) {
       const summary = summarizeStdout(run.stdout);
       run.status = "PASS";
       run.phase = "reported";
-      run.result = { status: "PASS", exit_code: 0, stdout_summary: summary, stderr_summary: "", fallback: { from: failedAgent, to: localModelRuntimeId, reason } };
+      run.result = { status: "PASS", exit_code: 0, stdout_summary: summary, stderr_summary: "", fallback: { from: failedAgent, to: localModelRuntimeId, reason }, notice: `${failedName} 暂不可用（${reason}），本次由本机模型完成。` };
       run.messages.push({ role: "assistant", content: `执行完成（${failedName} 不可用，已由本机模型完成）：${summary}`, at: new Date().toISOString(), phase: "report" });
       pushTranscriptLine(run, "system", "任务已完成，正在整理结果摘要。");
       run.timeline = runTimeline(run.status, run.result.status);
@@ -1544,7 +1544,9 @@ async function completeAgentRuntimeUnavailableFallback(run, input, commandName, 
     status: fallbackStatus,
     exit_code: fallbackExitCode,
     stdout_summary: fallbackSummary,
-    stderr_summary: fallbackError
+    stderr_summary: fallbackError,
+    notice: missingMessage,
+    ...(fallbackStatus === "PASS" ? { answer: buildAnswer(fallbackSummary.slice(missingMessage.length)).text } : {})
   };
   run.messages.push({
     role: "assistant",
@@ -2373,8 +2375,50 @@ function publicRun(run) {
   return value;
 }
 
+// The answer shown to people: complete output (not the 30-line summary) without transport/progress lines.
+const answerBridgeLinePattern = /^(本机模型 \S+ 已接收任务|本机模型状态：)/;
+const answerStageLinePattern = /^阶段\s*\d+\s*\/\s*\d+\s*[：:]/;
+const answerFooterPattern = /^\[本机模型 ([^，\]]+)，输入 (\d+) tokens，输出 (\d+) tokens，用时 ([\d.]+)s\]$/;
+const answerFinalStagePattern = /^阶段\s*(\d+)\s*\/\s*(\d+)\s*[：:]/;
+// Agent prompts ask for numbered stages; the last stage is the conclusion, earlier stages are the analysis.
+export function buildAnswer(raw) {
+  const meta = {};
+  let lines = [];
+  let analysis = [];
+  for (const line of redactSensitive(String(raw ?? "")).replace(/\r/g, "").split("\n")) {
+    const text = line.trimEnd();
+    const trimmed = text.trim();
+    if (trimmed && isConsoleNoiseLine(trimmed)) continue;
+    const stage = trimmed.match(answerFinalStagePattern);
+    if (stage && Number(stage[1]) === Number(stage[2]) && Number(stage[2]) > 1) {
+      analysis = analysis.concat(lines);
+      lines = [];
+      continue;
+    }
+    if (answerBridgeLinePattern.test(trimmed) || answerStageLinePattern.test(trimmed)) continue;
+    const footer = trimmed.match(answerFooterPattern);
+    if (footer) {
+      Object.assign(meta, { model: footer[1], inputTokens: Number(footer[2]), outputTokens: Number(footer[3]), seconds: Number(footer[4]) });
+      continue;
+    }
+    lines.push(text);
+  }
+  const tidy = (items) => items.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const text = tidy(lines);
+  return text
+    ? { text: text.slice(0, 20000), analysis: tidy(analysis).slice(0, 20000), meta }
+    : { text: tidy(analysis).slice(0, 20000), analysis: "", meta };
+}
+
 async function persistConversationRun(run) {
   run.updated_at = new Date().toISOString();
+  if (terminalRunStatuses.has(run.status) && run.result && run.result.answer === undefined) {
+    const source = typeof run.stdout === "string" && run.stdout.trim() ? run.stdout : (run.result.stdout_summary ?? "");
+    const answer = buildAnswer(source);
+    run.result.answer = answer.text;
+    if (answer.analysis) run.result.answer_analysis = answer.analysis;
+    if (Object.keys(answer.meta).length) run.result.answer_meta = answer.meta;
+  }
   if (terminalRunStatuses.has(run.status)) run.usage = exactTokenUsage([run.result?.stdout_summary, run.result?.stderr_summary, ...(run.transcript ?? []).map((item) => item.content)].filter(Boolean).join("\n"));
   const logs = await writeActionLog(publicRun(run));
   run.logs = logs;

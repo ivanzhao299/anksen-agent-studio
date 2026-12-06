@@ -99,6 +99,7 @@ const staticAssets = new Map([
   ["/assets/access-administration.js", {path:join(assetsDir,"access-administration.js"),type:"text/javascript; charset=utf-8"}],
   ["/assets/anksen-logo.svg", { path: join(assetsDir, "anksen-logo.svg"), type: "image/svg+xml; charset=utf-8" }],
   ["/assets/release-notice.js", { path: join(assetsDir, "release-notice.js"), type: "text/javascript; charset=utf-8" }],
+  ["/assets/conversation-answer.js", { path: join(assetsDir, "conversation-answer.js"), type: "text/javascript; charset=utf-8" }],
   ["/assets/media-workbench.js", { path: join(assetsDir, "media-workbench.js"), type: "text/javascript; charset=utf-8" }],
   ["/assets/business-work-execution.js", { path: join(assetsDir, "business-work-execution.js"), type: "text/javascript; charset=utf-8" }]
 ]);

@@ -51,7 +51,7 @@ test("graphic design is routed as an independent domain with Photoshop as one ex
 test("root route is the persistent conversation workstation while cockpit remains independent", async () => {
   const auth = { authenticated: true, capabilities: ["*"], roles: [], user: { username: "owner" } };
   const workstation = await renderConsolePage("/", auth);
-  for (const value of ["个人 AI 工作站", "conversation-stream", "action-goal", "action-project", "action-agent", "平面设计", "发送 ↑"]) assert.match(workstation, new RegExp(value));
+  for (const value of ["个人 AI 工作站", "conversation-stream", "action-goal", "action-project", "action-agent", "平面设计", 'data-console-action="start" aria-label="发送"']) assert.match(workstation, new RegExp(value));
   assert.doesNotMatch(workstation, /集团业务驾驶舱/);
   const cockpit = await renderConsolePage("/cockpit", auth);
   assert.match(cockpit, /集团业务驾驶舱/);
