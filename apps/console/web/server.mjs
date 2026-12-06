@@ -84,6 +84,7 @@ import {
   getLatestConversationAction,
   getRuntimeIdentityUsage,
   latestActionLog,
+  setLocalModelBridge,
   startConversationAction
 } from "./action-server.mjs";
 
@@ -170,6 +171,7 @@ const residentWorkerBroker = new ResidentWorkerBroker({
 });
 const capabilityResourceRegistry=new CapabilityResourceRegistry({repoRoot});
 const mediaWorkbench = new MediaWorkbench({ repoRoot, broker: residentWorkerBroker, enabled: process.env.STUDIO_MEDIA_WORKBENCH_ENABLED === "true", workerId: process.env.STUDIO_MEDIA_WORKER_ID ?? "mac-media-1", projectIds: String(process.env.STUDIO_MEDIA_PROJECT_IDS ?? "").split(",").filter(Boolean) });
+setLocalModelBridge({ status: () => mediaWorkbench.localModel(), submit: input => mediaWorkbench.submitChat(input), task: taskId => mediaWorkbench.chatTask(taskId) });
 setInterval(() => autonomousPortfolio.tick().catch((error) => console.error("portfolio tick failed", error?.code ?? error?.message ?? error)), 30000).unref();
 const identityRuntime = await loadIdentityRuntimeConfig();
 const identityOwnerBootstrap = identityRuntime ? new IdentityOwnerBootstrap({ upstreamOrigin: identityRuntime.upstreamOrigin }) : null;

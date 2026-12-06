@@ -11,10 +11,13 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 // Outbound adapter only: it claims existing broker tasks and hands fixed operations to the local managed app.
 export class MediaDevice {
-  constructor({baseUrl,token,workerId='mac-media-1',projectIds,root,localOrigin='http://127.0.0.1:8189',fetchImpl=fetch,ffprobe='/opt/homebrew/opt/ffmpeg-full/bin/ffprobe',ffmpeg=resolve(dirname(ffprobe),'ffmpeg')}) {
+  constructor({baseUrl,token,workerId='mac-media-1',projectIds,root,localOrigin='http://127.0.0.1:8189',modelOrigin='http://127.0.0.1:11434',localModel='qwen3.6-35b-dev',fetchImpl=fetch,ffprobe='/opt/homebrew/opt/ffmpeg-full/bin/ffprobe',ffmpeg=resolve(dirname(ffprobe),'ffmpeg')}) {
     if(!baseUrl.startsWith('https://')&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseUrl))throw new Error('MEDIA_HTTPS_REQUIRED');
     if(localOrigin!=='http://127.0.0.1:8189')throw new Error('MEDIA_LOCAL_ORIGIN_FIXED');
-    Object.assign(this,{baseUrl,token,workerId,projectIds,root:resolve(root),localOrigin,fetch:fetchImpl,ffprobe,ffmpeg});this.localToken=null;this.active=null;this.lost=false;this.sound=new LocalSoundWorkbench({fetchImpl,checkLease:()=>this.checkLease()});
+    // The local model server is loopback-only; it is never exposed beyond this Mac.
+    if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(modelOrigin))throw new Error('LOCAL_MODEL_ORIGIN_LOOPBACK_REQUIRED');
+    if(!/^[\w.:-]{1,80}$/.test(localModel))throw new Error('LOCAL_MODEL_NAME_INVALID');
+    Object.assign(this,{baseUrl,token,workerId,projectIds,root:resolve(root),localOrigin,modelOrigin,localModel,fetch:fetchImpl,ffprobe,ffmpeg});this.localToken=null;this.active=null;this.lost=false;this.sound=new LocalSoundWorkbench({fetchImpl,checkLease:()=>this.checkLease()});
   }
   async api(path,body,options={}) {const {binary,...rest}=options;const r=await this.fetch(this.baseUrl+path,{...rest,method:options.method??(body===undefined?'GET':'POST'),headers:{authorization:`Bearer ${this.token}`,...(body!==undefined&&!Buffer.isBuffer(body)?{'content-type':'application/json'}:{}),...(this.active?{'x-media-lease':this.active.lease.token,'x-media-fencing':String(this.active.lease.fencingToken)}:{}),...options.headers},body:body===undefined?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.status??`MEDIA_HTTP_${r.status}`);}return binary?Buffer.from(await r.arrayBuffer()):r.json();}
   async local(path,body,binary=false){if(!/^\/(api\/|voice-media\/|voice-reference-previews\/|separation-media\/|media\/)/.test(path))throw new Error('MEDIA_LOCAL_PATH_INVALID');if(body!==undefined&&!this.localToken){const r=await this.fetch(this.localOrigin+'/',{signal:AbortSignal.timeout(10000)});this.localToken=(await r.text()).match(/const TOKEN = "([^"]+)"/)?.[1];if(!this.localToken)throw new Error('MEDIA_LOCAL_TOKEN_UNAVAILABLE');}const r=await this.fetch(this.localOrigin+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'content-type':'application/json','X-Studio-Token':this.localToken,Origin:this.localOrigin},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(90000)});if(r.status===403)this.localToken=null;if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error??`LOCAL_MEDIA_HTTP_${r.status}`);}return binary?Buffer.from(await r.arrayBuffer()):r.json();}
@@ -123,6 +126,8 @@ export class MediaDevice {
           try{const done=await this.wait(()=>this.local('/api/v1/voice/jobs/'+j.id)),raw=await this.local(done.audio,undefined,true),p=await this.probe(raw,'voice.wav');if(!p.hasAudio)throw new Error('MEDIA_AUDIO_MISSING');const b=await this.output(t,raw,`voice-${i}.wav`),params={...done.parameters};if(m.parameters.prompt_profile_task)params.prompt_profile=m.parameters.prompt_profile_task;variants.push({variant:i?'B':'A',status:'SUCCEEDED',blobId:b.id,parameters:params,duration:p.duration,elapsed:done.elapsed});}
           catch(error){if(this.lost||/LEASE|UNAUTHORIZED/.test(error.message))throw error;variants.push({variant:i?'B':'A',status:'FAILED',error:String(error.message).slice(0,500)});}
         }if(!variants.some(v=>v.status==='SUCCEEDED'))throw new Error(variants.map(v=>v.variant+': '+v.error).join('；'));result={variants,partial:variants.some(v=>v.status==='FAILED'),profileId:m.profileTaskId,style:m.style};
+      }else if(m.operation==='chat'){
+        result=await this.chat(t);
       }else if(m.operation==='dub'){
         result=await this.dub(t,journal,s);
       }else if(m.operation==='video'){
@@ -149,9 +154,26 @@ export class MediaDevice {
       this.checkLease();s.result=result;await this.save(journal);return result;
     }finally{clearInterval(renew);this.active=null;}
   }
+  async localModelStatus(){
+    try{const r=await this.fetch(this.modelOrigin+'/api/tags',{signal:AbortSignal.timeout(3000)});if(!r.ok)return null;const d=await r.json();
+      return Array.isArray(d?.models)&&d.models.some(x=>x?.name===this.localModel||x?.name===this.localModel+':latest')?{model:this.localModel}:null;}
+    catch{return null;}
+  }
+  async chat(t){
+    const m=t.media,messages=Array.isArray(m.messages)?m.messages.filter(x=>['system','user','assistant'].includes(x?.role)&&typeof x.content==='string').map(x=>({role:x.role,content:x.content.slice(0,60000)})):[];
+    if(!messages.some(x=>x.role==='user'))throw new Error('LOCAL_MODEL_PROMPT_MISSING');
+    // The Console stops waiting after its run timeout; never spend the shared GPU on an abandoned request.
+    if(m.expiresAt&&Date.parse(m.expiresAt)<Date.now())throw new Error('LOCAL_MODEL_REQUEST_EXPIRED');
+    await this.api(`/api/resident-workers/${this.workerId}/tasks/${t.taskId}/lease`,{leaseToken:t.lease.token,fencingToken:t.lease.fencingToken,stage:'模型正在生成'});
+    const started=Date.now(),r=await this.fetch(this.modelOrigin+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:this.localModel,messages,stream:false,think:false,options:{num_ctx:32768}}),signal:AbortSignal.timeout(170000)});
+    const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error('LOCAL_MODEL_HTTP_'+r.status+(d.error?': '+String(d.error).slice(0,200):''));
+    const text=String(d.message?.content??'').trim();if(!text)throw new Error('LOCAL_MODEL_EMPTY_RESPONSE');
+    this.checkLease();
+    return {text:text.slice(0,200000),model:String(d.model??this.localModel),promptTokens:Number(d.prompt_eval_count)||0,completionTokens:Number(d.eval_count)||0,durationMs:Date.now()-started};
+  }
   async waitForLocalIdle(){const deadline=Date.now()+6*3600000;while(Date.now()<deadline){this.checkLease();const d=await this.local('/api/status');const e=d.engine;if(e&&e.online&&!e.running&&!e.pending&&!e.voice_busy&&!d.voice_busy)return;await sleep(3000);}throw new Error('MEDIA_RESOURCE_WAIT_TIMEOUT');}
   async cycle(){const local=await this.local('/api/v1/voice/parameters'),voices=await this.local('/api/v1/voices');local.presets=(await Promise.all(mediaVoicePresets.map(async preset=>{
       const available=preset.source?await access(new URL('../voice-references/'+preset.id+'.wav',import.meta.url)).then(()=>true,()=>false):voices.voices?.some(voice=>voice.id===preset.id);
       return available?preset:null;
-    }))).filter(Boolean);local.operations=['separate','profile','voice','video',...await this.sound.operations()];if(await access(this.ffmpeg,constants.X_OK).then(()=>true,()=>false))local.operations.push('dub');await this.api('/api/resident-workers/register',{workerId:this.workerId,projects:this.projectIds.map(projectId=>({projectId,pathRef:'local://media-workbench'})),capabilities:['media.execute.v1','lease-heartbeat','result-callback'],credentialReferenceId:'resident-worker-existing-token',autoExecute:true,lifecycle:{status:'READY'}});await this.api(`/api/resident-workers/${this.workerId}/media/catalog`,local);const {task}=await this.api(`/api/resident-workers/${this.workerId}/claim`,{});if(!task)return {status:'IDLE'};let result,status='SUCCEEDED',summary='媒体生成完成，产物已校验并回传';try{result=await this.execute(task);}catch(e){if(this.lost)throw e;status='FAILED';summary=String(e.message).slice(0,500);}return this.api(`/api/resident-workers/${this.workerId}/tasks/${task.taskId}/result`,{leaseToken:task.lease.token,fencingToken:task.lease.fencingToken,status,summary,evidence:{media:result??null}});}
+    }))).filter(Boolean);local.operations=['separate','profile','voice','video',...await this.sound.operations()];if(await access(this.ffmpeg,constants.X_OK).then(()=>true,()=>false))local.operations.push('dub');const model=await this.localModelStatus();if(model){local.operations.push('chat');local.localModel=model.model;}await this.api('/api/resident-workers/register',{workerId:this.workerId,projects:this.projectIds.map(projectId=>({projectId,pathRef:'local://media-workbench'})),capabilities:['media.execute.v1','lease-heartbeat','result-callback'],credentialReferenceId:'resident-worker-existing-token',autoExecute:true,lifecycle:{status:'READY'}});await this.api(`/api/resident-workers/${this.workerId}/media/catalog`,local);const {task}=await this.api(`/api/resident-workers/${this.workerId}/claim`,{});if(!task)return {status:'IDLE'};let result,status='SUCCEEDED',summary='媒体生成完成，产物已校验并回传';try{result=await this.execute(task);}catch(e){if(this.lost)throw e;status='FAILED';summary=String(e.message).slice(0,500);}return this.api(`/api/resident-workers/${this.workerId}/tasks/${task.taskId}/result`,{leaseToken:task.lease.token,fencingToken:task.lease.fencingToken,status,summary,evidence:{media:result??null}});}
 }

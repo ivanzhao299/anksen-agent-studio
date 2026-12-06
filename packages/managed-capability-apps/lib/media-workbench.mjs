@@ -92,7 +92,7 @@ export class MediaWorkbench {
     if(!input || !Array.isArray(input.fields)||input.fields.length>100)fail('MEDIA_CATALOG_INVALID');
     // Do not project device paths, private local profiles or loading credentials onto the website.
     const fields=input.fields.map(({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason})=>({key,label,default:def,kind,group,minimum,maximum,step,options,hint,disabled,unavailable_reason}));
-    await this.mutate(s=>{const next={fields,presets:mediaVoicePresets.filter(p=>input.presets?.some(x=>x.id===p.id)),loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2',operations:Array.isArray(input.operations)?[...new Set(input.operations.filter(x=>operations.has(x)))]:['separate','profile','voice','video']};const previous=s.catalog?{fields:s.catalog.fields,presets:s.catalog.presets??[],loras:s.catalog.loras??[],model:s.catalog.model,operations:s.catalog.operations??['separate','profile','voice','video']}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
+    await this.mutate(s=>{const next={fields,presets:mediaVoicePresets.filter(p=>input.presets?.some(x=>x.id===p.id)),loras:Array.isArray(input.loras)?input.loras.filter(x=>typeof x==='string'&&!x.includes('..')&&!x.startsWith('/')):[],model:'VoxCPM2',operations:Array.isArray(input.operations)?[...new Set(input.operations.filter(x=>operations.has(x)))]:['separate','profile','voice','video'],localModel:Array.isArray(input.operations)&&input.operations.includes('chat')&&typeof input.localModel==='string'&&/^[\w.:-]{1,80}$/.test(input.localModel)?input.localModel:null};const previous=s.catalog?{fields:s.catalog.fields,presets:s.catalog.presets??[],loras:s.catalog.loras??[],model:s.catalog.model,operations:s.catalog.operations??['separate','profile','voice','video'],localModel:s.catalog.localModel??null}:null;if(JSON.stringify(next)!==JSON.stringify(previous))s.catalog={...next,updatedAt:this.clock().toISOString()};});
   }
   async dashboard(actor) {
     const s=await this.load(),d=await this.broker.dashboard(),runs=Object.values(s.runs).filter(x=>x.owner===this.key(actor));
@@ -278,10 +278,34 @@ export class MediaWorkbench {
       if((Boolean(t.media.musicBlobId)!==Boolean(r.mixedBlobId))||r.blobId===r.mixedBlobId||
         s.blobs[r.blobId].extension!=='.wav'||(r.mixedBlobId&&s.blobs[r.mixedBlobId].extension!=='.wav')||
         !Number.isFinite(r.duration)||r.duration<=0)fail('MEDIA_DUB_RESULT_INVALID');
+    }else if(t.media.operation==='chat') {
+      if(typeof r.text!=='string'||!r.text.trim()||r.text.length>200000||typeof r.model!=='string')fail('LOCAL_MODEL_RESULT_INVALID');
     }else if(t.media.operation==='transcribe') {
       artifact(r.jsonBlobId);artifact(r.srtBlobId);
       if(s.blobs[r.jsonBlobId].extension!=='.json'||s.blobs[r.srtBlobId].extension!=='.srt'||typeof r.text!=='string'||r.text.length>200000||!Number.isInteger(r.wordCount)||r.wordCount<1)fail('MEDIA_TRANSCRIPTION_RESULT_INVALID');
     }else{artifact(r.blobId);if(t.media.operation==='music'&&s.blobs[r.blobId].extension!=='.wav')fail('MEDIA_MUSIC_RESULT_INVALID');if(!Number.isFinite(r.duration)||r.duration<=0)fail('MEDIA_DURATION_INVALID');if(t.media.operation==='video'&&(!r.hasAudio||`${r.width}x${r.height}`!==t.media.size||!Number.isFinite(r.fps)||Math.abs(r.fps-24)>.01))fail('MEDIA_VIDEO_RESULT_INVALID');}
+  }
+  // Local model requests reuse the Mac media device's outbound lease channel; the model server itself stays loopback-only on that Mac.
+  async localModel() {
+    const s=await this.load(),device=await this.device(),model=s.catalog?.localModel??null;
+    return {available:Boolean(this.enabled&&device.online&&model),model,busy:device.busy,workerId:this.workerId};
+  }
+  async submitChat({messages,projectId,userId,goal,ttlMs=180000}) {
+    if(!this.enabled)fail('MEDIA_WORKBENCH_DISABLED',503);
+    const status=await this.localModel();if(!status.available)fail('LOCAL_MODEL_UNAVAILABLE',503);
+    const clean=Array.isArray(messages)?messages.filter(x=>['system','user'].includes(x?.role)&&typeof x.content==='string'&&x.content.trim()).map(x=>({role:x.role,content:x.content.slice(0,60000)})):[];
+    if(!clean.some(x=>x.role==='user')||clean.length>8)fail('LOCAL_MODEL_PROMPT_INVALID');
+    const d=await this.broker.dashboard(),projects=(d.workers.find(x=>x.workerId===this.workerId)?.projects??[]).map(x=>x.projectId);
+    const queueProject=projects.includes(projectId)?projectId:projects[0];if(!queueProject)fail('LOCAL_MODEL_UNAVAILABLE',503);
+    if(d.tasks.filter(t=>t.kind==='MEDIA'&&t.media?.operation==='chat'&&['QUEUED','LEASED'].includes(t.status)).length>=4)fail('LOCAL_MODEL_ADMISSION_LIMIT',429);
+    const taskId=`local-model-${randomUUID()}`,now=this.clock();
+    await this.broker.enqueue({taskId,projectId:queueProject,goal:`本机模型：${String(goal??'').slice(0,120)}`,kind:'MEDIA',mode:'READ_ONLY',media:{operation:'chat',owner:`local-model:${String(userId??'studio').slice(0,80)}`,assets:[],messages:clean,model:status.model,requestedProjectId:String(projectId??''),expiresAt:new Date(now.getTime()+ttlMs).toISOString()},requiredWorkerId:this.workerId},{userId});
+    return {taskId,model:status.model};
+  }
+  async chatTask(taskId) {
+    const t=(await this.broker.dashboard()).tasks.find(x=>x.taskId===id(taskId));
+    if(t?.kind!=='MEDIA'||t.media?.operation!=='chat')fail('LOCAL_MODEL_TASK_NOT_FOUND',404);
+    return {status:t.status,stage:t.status==='LEASED'?t.progressStage??null:null,result:t.status==='SUCCEEDED'?t.result?.evidence?.media??null:null,error:t.status==='FAILED'?t.result?.summary??'LOCAL_MODEL_FAILED':null};
   }
   async workerTask(workerId,taskId,input) {
     if(workerId!==this.workerId)fail('MEDIA_WORKER_FORBIDDEN',403);

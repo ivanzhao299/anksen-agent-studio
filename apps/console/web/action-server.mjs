@@ -1,5 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -31,7 +33,14 @@ let actionRunsHydration = null;
 const actionTimeoutMs = 180000;
 const liveCliAgentRuntimeIds = new Set(["codex-cli", "claude-code"]);
 const managedModelGatewayRuntimeIds = new Set(["deepseek-chat", "qwen-plus"]);
+// Local model on the Mac media device: executed through its outbound broker lease, never by dialing the Mac.
+const localModelRuntimeId = "local-ollama";
+let localModelBridge = null;
+export function setLocalModelBridge(bridge) {
+  localModelBridge = bridge && typeof bridge.status === "function" && typeof bridge.submit === "function" && typeof bridge.task === "function" ? bridge : null;
+}
 const selectableAgentRuntimeIds = new Set([
+  "local-ollama",
   "codex-cli",
   "claude-code",
   "gemini-cli",
@@ -740,7 +749,7 @@ function resolveExecutionAgent(input = {}) {
       requested,
       effective: requested,
       fallback: false,
-      direct_cli: liveCliAgentRuntimeIds.has(requested)
+      direct_cli: liveCliAgentRuntimeIds.has(requested) || requested === localModelRuntimeId
     };
   }
   if (!requested || requested === "auto") {
@@ -1043,6 +1052,18 @@ function realAgentCommandFor(input, attachments = []) {
   const goal = safeGoal(input.goal);
   const projectId = normalizeProject(input.project_id);
   const username = input.username || input.user || "owner";
+  if (agent === localModelRuntimeId) {
+    return {
+      command: "local-model-bridge",
+      bridge: "local-model",
+      args: [],
+      prompt,
+      goal,
+      project_id: projectId,
+      username,
+      display: "本机模型（Mac Ollama，经媒体设备出站租约执行）"
+    };
+  }
   if (agent === "claude-code") {
     return {
       command: "claude",
@@ -1323,6 +1344,77 @@ async function detectCommand(command) {
   }
 }
 
+async function localModelStatus() {
+  if (!localModelBridge) return { available: false, model: null, reason: "bridge_not_configured" };
+  try {
+    return await localModelBridge.status();
+  } catch (error) {
+    return { available: false, model: null, reason: String(error?.code ?? error?.message ?? "status_failed") };
+  }
+}
+
+// Presents a broker-backed local model request as a child process so the existing
+// transcript, heartbeat, timeout, cancel and completion handling apply unchanged.
+function startLocalModelChild(command) {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.pid = undefined;
+  child.killed = false;
+  let finished = false;
+  const finish = (code, signal = null) => {
+    if (finished) return;
+    finished = true;
+    child.stdout.end();
+    child.stderr.end();
+    setImmediate(() => child.emit("close", code, signal));
+  };
+  child.kill = (signal = "SIGTERM") => {
+    child.killed = true;
+    finish(null, signal);
+    return true;
+  };
+  (async () => {
+    try {
+      const submitted = await localModelBridge.submit({
+        goal: command.goal,
+        projectId: command.project_id,
+        userId: command.username,
+        messages: [{ role: "user", content: command.prompt }]
+      });
+      child.stdout.write(`本机模型 ${submitted.model} 已接收任务，等待 Mac 媒体设备领取...\n`);
+      let lastStage = "";
+      while (!finished) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
+        if (finished) return;
+        const state = await localModelBridge.task(submitted.taskId);
+        const stage = state.status === "LEASED" ? (state.stage || "已领取") : state.status;
+        if (stage !== lastStage && !["SUCCEEDED", "FAILED"].includes(state.status)) {
+          child.stdout.write(`本机模型状态：${stage}\n`);
+          lastStage = stage;
+        }
+        if (state.status === "SUCCEEDED") {
+          const result = state.result ?? {};
+          child.stdout.write(`${String(result.text ?? "").trim()}\n`);
+          child.stdout.write(`\n[本机模型 ${result.model ?? submitted.model}，输入 ${result.promptTokens ?? 0} tokens，输出 ${result.completionTokens ?? 0} tokens，用时 ${Math.round((result.durationMs ?? 0) / 100) / 10}s]\n`);
+          finish(0);
+          return;
+        }
+        if (state.status === "FAILED") {
+          child.stderr.write(`${state.error || "LOCAL_MODEL_FAILED"}\n`);
+          finish(1);
+          return;
+        }
+      }
+    } catch (error) {
+      if (finished) return;
+      child.stderr.write(`${error?.code ?? error?.message ?? "LOCAL_MODEL_FAILED"}\n`);
+      finish(1);
+    }
+  })();
+  return child;
+}
+
 async function completeAgentRuntimeUnavailableFallback(run, input, commandName) {
   const fallbackArgs = [
     studioScript,
@@ -1332,8 +1424,10 @@ async function completeAgentRuntimeUnavailableFallback(run, input, commandName) 
     "--completion-aware",
     "--dry-run"
   ];
-  const runtimeLabel = commandName === "claude" ? "Claude Code CLI" : "Codex CLI";
-  const missingMessage = `${runtimeLabel} 未安装或不在服务 PATH 中，已切换为 Studio 内置 Planning Center 安全规划。`;
+  const runtimeLabel = commandName === "claude" ? "Claude Code CLI" : (commandName === "local-model-bridge" ? "本机模型（Mac Ollama）" : "Codex CLI");
+  const missingMessage = commandName === "local-model-bridge"
+    ? `${runtimeLabel} 当前离线（Mac 媒体设备未在线或未上报本机模型），已切换为 Studio 内置 Planning Center 安全规划。`
+    : `${runtimeLabel} 未安装或不在服务 PATH 中，已切换为 Studio 内置 Planning Center 安全规划。`;
   let fallbackSummary = missingMessage;
   let fallbackStatus = "PASS";
   let fallbackExitCode = 0;
@@ -1388,10 +1482,23 @@ export async function detectLocalAiRuntimes() {
     detectCommand("local-agent"),
     detectCommand("openhands")
   ]);
+  const localModel = await localModelStatus();
   return {
     schema_version: 1,
     checked_at: new Date().toISOString(),
     runtimes: [
+      {
+        runtime_id: localModelRuntimeId,
+        provider: "local-ollama",
+        command: "local-model-bridge",
+        installed: Boolean(localModel.available),
+        path: `resident-worker:${localModel.workerId ?? "mac-media-1"}`,
+        version: localModel.model ?? "unavailable",
+        invocation_mode: "Mac 媒体设备出站租约 → 本机 Ollama /api/chat",
+        credential_policy: "not_required",
+        secret_values_read_by_console: false,
+        direct_model_call_by_console: false
+      },
       {
         runtime_id: "codex-cli",
         provider: "openai",
@@ -2455,7 +2562,9 @@ async function runConversationCommand(runId, input, command) {
 
   if (run.plan.action_id === "agent-real-plan") {
     const runtimeCommand = command.command;
-    const runtimeStatus = await detectCommand(runtimeCommand);
+    const runtimeStatus = command.bridge === "local-model"
+      ? { installed: Boolean((await localModelStatus()).available) }
+      : await detectCommand(runtimeCommand);
     if (!runtimeStatus.installed) {
       pushTranscriptLine(run, "system", `${runtimeCommand} 不在服务 PATH 中，切换到 Studio 内置 Planning Center。`);
       await completeAgentRuntimeUnavailableFallback(run, input, runtimeCommand);
@@ -2463,10 +2572,12 @@ async function runConversationCommand(runId, input, command) {
     }
   }
 
-  const child = spawn(command.command, command.args, {
-    cwd: repoRoot,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
+  const child = command.bridge === "local-model"
+    ? startLocalModelChild(command)
+    : spawn(command.command, command.args, {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
   run.child = child;
   run.child_pid = child.pid;
   run.updated_at = new Date().toISOString();
