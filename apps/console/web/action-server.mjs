@@ -36,8 +36,43 @@ const managedModelGatewayRuntimeIds = new Set(["deepseek-chat", "qwen-plus"]);
 // Local model on the Mac media device: executed through its outbound broker lease, never by dialing the Mac.
 const localModelRuntimeId = "local-ollama";
 let localModelBridge = null;
+let localModelHealthTimer = null;
+// Cached runtime health so "auto" can pick a runtime that actually works without blocking plan creation.
+const runtimeHealth = { localModel: { available: false, model: null, checkedAt: null }, blocked: new Map() };
+const runtimeBlockMs = 30 * 60 * 1000;
 export function setLocalModelBridge(bridge) {
   localModelBridge = bridge && typeof bridge.status === "function" && typeof bridge.submit === "function" && typeof bridge.task === "function" ? bridge : null;
+  if (localModelHealthTimer) clearInterval(localModelHealthTimer);
+  localModelHealthTimer = null;
+  if (!localModelBridge) return;
+  refreshLocalModelHealth().catch(() => {});
+  localModelHealthTimer = setInterval(() => refreshLocalModelHealth().catch(() => {}), 15000);
+  localModelHealthTimer.unref?.();
+}
+async function refreshLocalModelHealth() {
+  const status = await localModelStatus();
+  runtimeHealth.localModel = { available: Boolean(status.available), model: status.model ?? null, checkedAt: new Date().toISOString() };
+  return runtimeHealth.localModel;
+}
+function runtimeBlocked(runtimeId) {
+  const block = runtimeHealth.blocked.get(runtimeId);
+  if (!block) return null;
+  if (block.until <= Date.now()) { runtimeHealth.blocked.delete(runtimeId); return null; }
+  return block;
+}
+function blockRuntime(runtimeId, reason) {
+  runtimeHealth.blocked.set(runtimeId, { reason, until: Date.now() + runtimeBlockMs, at: new Date().toISOString() });
+}
+// Errors that retries cannot fix: the run is stopped immediately instead of streaming retries until timeout.
+const fatalRuntimePatterns = [
+  { pattern: /unsupported_country_region_territory|Country, region, or territory not supported/i, reason: "服务器所在地区不被该模型服务支持，无法登录" },
+  { pattern: /Invalid refresh token|refresh token (?:was )?(?:expired|revoked|invalid)|Failed to refresh token[^\n]*Unauthorized|token_expired|Not logged in|Please (?:run|use) [^\n]*login|authentication_error|Invalid API key|OAuth token has expired/i, reason: "运行时登录已失效" }
+];
+export function fatalRuntimeReason(text) {
+  return fatalRuntimePatterns.find((item) => item.pattern.test(text))?.reason ?? null;
+}
+function runtimeDisplayName(runtimeId) {
+  return { "codex-cli": "Codex", "claude-code": "Claude Code", [localModelRuntimeId]: "本机模型" }[runtimeId] ?? runtimeId;
 }
 const selectableAgentRuntimeIds = new Set([
   "local-ollama",
@@ -753,7 +788,8 @@ function resolveExecutionAgent(input = {}) {
     };
   }
   if (!requested || requested === "auto") {
-    return { requested: "auto", effective: "codex-cli", fallback: false, direct_cli: true };
+    const preferLocal = runtimeHealth.localModel.available || Boolean(runtimeBlocked("codex-cli"));
+    return { requested: "auto", effective: preferLocal ? localModelRuntimeId : "codex-cli", fallback: false, direct_cli: true };
   }
   return { requested, effective: "codex-cli", fallback: true, direct_cli: true };
 }
@@ -1384,11 +1420,18 @@ function startLocalModelChild(command) {
       });
       child.stdout.write(`本机模型 ${submitted.model} 已接收任务，等待 Mac 媒体设备领取...\n`);
       let lastStage = "";
+      const deadline = Date.now() + 175000;
       while (!finished) {
+        if (Date.now() > deadline) {
+          child.stderr.write("本机模型在 175 秒内没有返回结果（可能正在处理影音任务或设备离线）。\n");
+          finish(1);
+          return;
+        }
         await new Promise((resolveWait) => setTimeout(resolveWait, 1500));
         if (finished) return;
         const state = await localModelBridge.task(submitted.taskId);
-        const stage = state.status === "LEASED" ? (state.stage || "已领取") : state.status;
+        const stage = state.status === "QUEUED" ? "排队中，等待 Mac 设备领取（通常 5 秒内）"
+          : state.status === "LEASED" ? (state.stage || "Mac 设备已领取") : state.status;
         if (stage !== lastStage && !["SUCCEEDED", "FAILED"].includes(state.status)) {
           child.stdout.write(`本机模型状态：${stage}\n`);
           lastStage = stage;
@@ -1415,7 +1458,50 @@ function startLocalModelChild(command) {
   return child;
 }
 
-async function completeAgentRuntimeUnavailableFallback(run, input, commandName) {
+// A runtime that cannot work right now (login rejected, region blocked) is remembered for a while,
+// and the request continues on the local model, or on the built-in Planning Center as a last resort.
+async function completeFatalRuntimeFallback(run, input, failedAgent, reason) {
+  if (failedAgent !== localModelRuntimeId) blockRuntime(failedAgent, reason);
+  if (run.heartbeat) clearInterval(run.heartbeat);
+  delete run.heartbeat;
+  const failedName = runtimeDisplayName(failedAgent);
+  const local = failedAgent !== localModelRuntimeId ? await localModelStatus() : { available: false };
+  if (local.available) {
+    pushTranscriptLine(run, "system", `${failedName} 暂不可用（${reason}），已改用本机模型 ${local.model} 继续。`);
+    run.stderr_visible = 0;
+    run.plan.fallback_agent = localModelRuntimeId;
+    run.stdout = "";
+    run.stderr = "";
+    const command = realAgentCommandFor({ ...input, agent: localModelRuntimeId }, run.plan?.attachments ?? []);
+    const child = startLocalModelChild(command);
+    run.child = child;
+    child.stdout.on("data", (chunk) => { run.stdout += chunk.toString("utf8"); appendTranscript(run, "stdout", chunk); run.updated_at = new Date().toISOString(); });
+    child.stderr.on("data", (chunk) => { run.stderr += chunk.toString("utf8"); appendTranscript(run, "stderr", chunk); run.updated_at = new Date().toISOString(); });
+    const code = await new Promise((resolveClose) => child.on("close", (exitCode) => resolveClose(exitCode)));
+    flushTranscript(run, "stdout");
+    flushTranscript(run, "stderr");
+    delete run.child;
+    if (run.status === "CANCELLED") return;
+    if (code === 0) {
+      const summary = summarizeStdout(run.stdout);
+      run.status = "PASS";
+      run.phase = "reported";
+      run.result = { status: "PASS", exit_code: 0, stdout_summary: summary, stderr_summary: "", fallback: { from: failedAgent, to: localModelRuntimeId, reason } };
+      run.messages.push({ role: "assistant", content: `执行完成（${failedName} 不可用，已由本机模型完成）：${summary}`, at: new Date().toISOString(), phase: "report" });
+      pushTranscriptLine(run, "system", "任务已完成，正在整理结果摘要。");
+      run.timeline = runTimeline(run.status, run.result.status);
+      await persistConversationRun(run);
+      return;
+    }
+    pushTranscriptLine(run, "system", "本机模型也未能完成，切换到 Studio 内置 Planning Center。");
+    await completeAgentRuntimeUnavailableFallback(run, input, "local-model-bridge", `${failedName} 暂不可用（${reason}），本机模型也未能完成`);
+    return;
+  }
+  pushTranscriptLine(run, "system", `${failedName} 暂不可用（${reason}），本机模型当前离线，切换到 Studio 内置 Planning Center。`);
+  await completeAgentRuntimeUnavailableFallback(run, input, failedAgent === "claude-code" ? "claude" : failedAgent === localModelRuntimeId ? "local-model-bridge" : "codex", `${failedName} 暂不可用（${reason}），本机模型当前离线`);
+}
+
+async function completeAgentRuntimeUnavailableFallback(run, input, commandName, overrideMessage = "") {
   const fallbackArgs = [
     studioScript,
     "plan",
@@ -1425,7 +1511,7 @@ async function completeAgentRuntimeUnavailableFallback(run, input, commandName) 
     "--dry-run"
   ];
   const runtimeLabel = commandName === "claude" ? "Claude Code CLI" : (commandName === "local-model-bridge" ? "本机模型（Mac Ollama）" : "Codex CLI");
-  const missingMessage = commandName === "local-model-bridge"
+  const missingMessage = overrideMessage ? `${overrideMessage}，已切换为 Studio 内置 Planning Center 安全规划。` : commandName === "local-model-bridge"
     ? `${runtimeLabel} 当前离线（Mac 媒体设备未在线或未上报本机模型），已切换为 Studio 内置 Planning Center 安全规划。`
     : `${runtimeLabel} 未安装或不在服务 PATH 中，已切换为 Studio 内置 Planning Center 安全规划。`;
   let fallbackSummary = missingMessage;
@@ -2194,10 +2280,25 @@ function transcriptClassFor(source) {
   return "assistant";
 }
 
+const visibleStderrLines = 2;
+
 function pushTranscriptLine(run, source, content) {
   const text = redactSensitive(content).replace(/\r/g, "").trim();
   if (!text) return;
   if (source === "stderr" && isConsoleNoiseLine(text)) return;
+  // Keep the conversation readable: show the first error lines, fold the rest into one updating line.
+  // The complete stderr stays in run.stderr / the action log.
+  if (source === "stderr") {
+    run.stderr_visible = (run.stderr_visible ?? 0) + 1;
+    if (run.stderr_visible > visibleStderrLines) {
+      run.stderr_folded = (run.stderr_folded ?? 0) + 1;
+      const note = `运行时错误输出已折叠 ${run.stderr_folded} 条（完整记录保存在运行日志）`;
+      const existing = run.transcript.find((entry) => entry.folded_stderr);
+      if (existing) { existing.content = note; existing.at = new Date().toISOString(); }
+      else run.transcript.push({ source: "system", className: transcriptClassFor("system"), content: note, at: new Date().toISOString(), folded_stderr: true });
+      return;
+    }
+  }
   run.transcript.push({
     source,
     className: transcriptClassFor(source),
@@ -2562,11 +2663,16 @@ async function runConversationCommand(runId, input, command) {
 
   if (run.plan.action_id === "agent-real-plan") {
     const runtimeCommand = command.command;
+    const knownBlock = runtimeBlocked(run.plan.agent);
+    if (knownBlock && run.plan.agent !== localModelRuntimeId) {
+      await completeFatalRuntimeFallback(run, input, run.plan.agent, knownBlock.reason);
+      return;
+    }
     const runtimeStatus = command.bridge === "local-model"
       ? { installed: Boolean((await localModelStatus()).available) }
       : await detectCommand(runtimeCommand);
     if (!runtimeStatus.installed) {
-      pushTranscriptLine(run, "system", `${runtimeCommand} 不在服务 PATH 中，切换到 Studio 内置 Planning Center。`);
+      pushTranscriptLine(run, "system", command.bridge === "local-model" ? "本机模型当前离线，切换到 Studio 内置 Planning Center。" : `${runtimeCommand} 不在服务 PATH 中，切换到 Studio 内置 Planning Center。`);
       await completeAgentRuntimeUnavailableFallback(run, input, runtimeCommand);
       return;
     }
@@ -2640,6 +2746,14 @@ async function runConversationCommand(runId, input, command) {
     appendTranscript(run, "stderr", chunk);
     run.result.stderr_summary = summarizeStdout(run.stderr);
     run.updated_at = new Date().toISOString();
+    if (!run.fatal && run.plan.action_id === "agent-real-plan") {
+      const reason = fatalRuntimeReason(chunk.toString("utf8"));
+      if (reason) {
+        run.fatal = { agent: run.plan.agent, reason };
+        pushTranscriptLine(run, "system", `${runtimeDisplayName(run.plan.agent)}：${reason}，已立即停止重试。`);
+        if (!child.killed) child.kill("SIGTERM");
+      }
+    }
   });
   child.on("error", async (error) => {
     if (run.status === "CANCELLED") return;
@@ -2671,6 +2785,12 @@ async function runConversationCommand(runId, input, command) {
     if (run.timeout) clearTimeout(run.timeout);
     flushTranscript(run, "stdout");
     flushTranscript(run, "stderr");
+    if (run.fatal) {
+      delete run.child;
+      delete run.timeout;
+      await completeFatalRuntimeFallback(run, input, run.fatal.agent, run.fatal.reason);
+      return;
+    }
     const combinedOutput = `${run.stdout}\n${run.stderr}`;
     let fallbackSummary = "";
     let fallbackStatus = code === 0 ? "PASS" : "FAIL";
