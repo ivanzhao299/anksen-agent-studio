@@ -229,9 +229,16 @@ function updateDubMusic(){
   const blobId=item?.result?.blobId;
   setDubAudio('dub-music-audio',snapshot?.permissions.includes('media.download')&&blobId?media(blobId):'');
 }
-function updateDubResults(state){
+function updateDubResults(state,available){
   const items=state.items.filter(x=>x.operation==='dub'&&!x.preview).reverse();
   const current=dubCurrentTask?items.find(x=>x.taskId===dubCurrentTask):items[0];
+  const waitingForTask=dubCurrentTask&&!current;
+  const progress=dubSubmitting?'正在提交…':waitingForTask?'正在获取进度…':
+    current?.status==='QUEUED'?'排队中…':current?.status==='LEASED'?'正在生成配音…':'';
+  const generate=$('dub-generate'),label=$('dub-generate-label');
+  generate.disabled=Boolean(progress)||!available||!$('dub-voice').value;
+  if(label.textContent!==(progress||'生成配音'))label.textContent=progress||'生成配音';
+  $('dub-spinner').hidden=!progress;
   const history=items.filter(x=>x!==current);
   const canListen=state.permissions.includes('media.download');
   const key=JSON.stringify([current,canListen,dubCurrentSettings,dubSubmitting]);
@@ -239,7 +246,7 @@ function updateDubResults(state){
     dubResultSignature=key;
     $('dub-current').hidden=!current&&!dubSubmitting&&!dubCurrentTask;
     $('dub-current-label').textContent=dubCurrentTask||dubSubmitting?'本次配音':'最近生成';
-    $('dub-current-status').textContent=dubSubmitting?'正在提交文案…':current?statusText(current.status):dubCurrentTask?'已受理，正在获取进度…':'';
+    $('dub-current-status').textContent=progress||(current?statusText(current.status):'');
     const summary=dubCurrentSettings&&current?.taskId===dubCurrentTask?`<p class="ui-note">${esc(dubCurrentSettings)}</p>`:'';
     const audio=canListen&&current?.result?.blobId?dubAudioHtml(current.result):'';
     const error=current?.error?`<p class="error">${esc(current.error)}。请检查设置后重新生成。</p>`:'';
@@ -271,13 +278,11 @@ function updateDub(state){
     if(tracks.some(x=>x.taskId===previous))$('dub-music').value=previous;
   }
   const available=state.device.online&&state.catalog?.operations?.includes('dub');
-  $('dub-generate').disabled=!available||!$('dub-voice').value||dubSubmitting;
-  $('dub-generate').textContent=dubSubmitting?'正在提交…':'生成配音';
   $('dub-generate').hidden=!state.permissions.includes('media.voice.generate');
   $('dub-availability').hidden=Boolean(available);
   $('dub-availability').textContent=state.device.online?'执行设备尚未提供自动配音。':'设备离线，仍可试听已生成的音频。';
   if(!state.permissions.includes('media.download')){$('dub-sample-name').hidden=true;setDubAudio('dub-sample');}
-  updateDubSelection();updateDubVoiceList();updateDubDesignPreview();updateDubMusic();updateDubResults(state);
+  updateDubSelection();updateDubVoiceList();updateDubDesignPreview();updateDubMusic();updateDubResults(state,available);
 }
 async function playDubAudio(audio){
   try{await audio.play();}
@@ -341,6 +346,7 @@ $('dub-preview').onclick=async event=>{
 };
 $('dub-form').onsubmit=event=>{
   event.preventDefault();
+  if($('dub-generate').disabled)return;
   const voice=dubVoice(),text=$('dub-text').value.trim();
   const styleField=$(voice.voiceKind==='custom'?'dub-description-input':'dub-style');
   if(voice.voiceKind==='custom'&&!styleField.value.trim()){message('请输入音色描述。',true);styleField.focus();return;}
@@ -351,13 +357,12 @@ $('dub-form').onsubmit=event=>{
   const input={operation:'dub',...voice,text,style:styleField.value,speed:Number(speed.value),
     voiceDb:Number($('dub-level').value),musicTaskId:music.value,musicDb:Number($('dub-music-level').value)};
   void guard(async()=>{
-    let accepted=false;
     dubSubmitting=true;
     updateDub(snapshot);
     const project=$('project').value;
     try{
       const row=await api(endpoint('/runs'),{...input,requestId:crypto.randomUUID()});
-      if(project===$('project').value){dubCurrentTask=row.taskId;dubCurrentSettings=settings;accepted=true;}
+      if(project===$('project').value){dubCurrentTask=row.taskId;dubCurrentSettings=settings;}
     }catch(error){
       if(project!==$('project').value||!snapshot)return;
       dubSubmitting=false;
@@ -372,11 +377,6 @@ $('dub-form').onsubmit=event=>{
       if(snapshot)updateDub(snapshot);
     }
     await refresh().catch(()=>{});
-    const result=$('dub-current');
-    if(accepted&&!result.closest('[data-mw-page]').hidden&&result.getBoundingClientRect().top>=window.innerHeight-48){
-      result.focus({preventScroll:true});
-      result.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
-    }
   })(event);
 };
 

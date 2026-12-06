@@ -31,6 +31,14 @@ export function renderMediaWorkbench(projects = []) {
   .mw .mw-panel-footer{padding-block-start:16px;border-block-start:1px solid var(--theme-border)}
   .mw .mw-panel-footer .primary-action{width:100%}
   .mw .mw-panel-footer p{margin:8px 0 0}
+  html[data-theme] .mw #mw-dub-generate{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+  html[data-theme] .mw #mw-dub-generate:has(.mw-dub-spinner:not([hidden])){opacity:1;cursor:progress}
+  .mw .mw-dub-spinner{
+    inline-size:1em;block-size:1em;border:2px solid currentColor;border-inline-end-color:transparent;
+    border-radius:50%;animation:mw-dub-spin .8s linear infinite;
+  }
+  @keyframes mw-dub-spin{to{transform:rotate(1turn)}}
+  @media(prefers-reduced-motion:reduce){.mw .mw-dub-spinner{animation:none}}
   .mw .mw-dub-script{--ui-text-min:12rem;--ui-text-max:min(56svh,30rem)}
   .mw .mw-field-compact{--ui-text-min:calc(3em + 22px);--ui-text-max:min(34svh,14rem)}
   .mw .mw-text-main{--ui-text-min:8rem}
@@ -53,13 +61,19 @@ export function renderMediaWorkbench(projects = []) {
     html[data-theme] .mw :is(#mw-dub-voice-picker,#mw-dub-parameters)>summary{display:none}
     .mw .mw-dub-area{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:16px}
     html[data-theme] .mw .mw-dub-settings{display:contents}
-    html[data-theme] .mw :is(.mw-dub-voice-panel,.mw-dub-param-panel){display:grid;margin:0}
-    html[data-theme] .mw .mw-dub-voice-panel>.ui-field{margin:0}
-    .mw .mw-dub-voice-panel{grid-area:1/2/span 2/3}
+    html[data-theme] .mw .mw-dub-param-panel{display:grid;margin:0}
+    html[data-theme] .mw .mw-dub-voice-panel{
+      display:flex;flex-direction:column;grid-area:1/2/span 2/3;align-self:stretch;margin:0;
+    }
+    html[data-theme] .mw .mw-dub-voice-panel>.ui-field{
+      flex:1;display:flex;flex-direction:column;margin:0;
+    }
     .mw .mw-dub-param-panel{grid-area:2/1/3/2}
     html[data-theme] .mw .mw-dub-settings #mw-dub-voice-picker{
-      padding:0;border:0;background:transparent;margin:0;box-shadow:none;
+      flex:1;display:flex;flex-direction:column;padding:0;border:0;background:transparent;margin:0;box-shadow:none;
     }
+    .mw #mw-dub-voice-picker[open]::details-content{display:contents}
+    .mw #mw-dub-design{align-self:flex-start}
     .mw .mw-dub-catalog-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-block-end:12px}
     html[data-theme] .mw .mw-dub-catalog-heading h2{margin:0}
     html[data-theme] .mw .mw-dub-chosen{color:var(--theme-accent);overflow-wrap:anywhere}
@@ -67,7 +81,10 @@ export function renderMediaWorkbench(projects = []) {
     html[data-theme] .mw #mw-dub-categories button{min-height:36px;padding:5px 10px;font-size:13px}
     .mw #mw-dub-categories [aria-pressed="true"]{font-weight:700}
     .mw .mw-dub-size{margin-inline-start:5px;font-variant-numeric:tabular-nums}
-    .mw .mw-dub-voice-list{max-height:19rem;overscroll-behavior:contain;scrollbar-gutter:stable}
+    .mw .mw-dub-voice-list{
+      /* The two panels on the left size the grid. Extra voices scroll within the space they leave. */
+      flex:1;contain:size;min-block-size:8rem;max-height:none;overscroll-behavior:contain;scrollbar-gutter:stable;
+    }
     .mw .mw-dub-voice-row{border-block-end:1px solid var(--theme-border);padding-inline:10px;min-height:58px}
     .mw .mw-dub-voice-row:has([data-dub-use][aria-pressed="true"]){border-inline-start:3px solid var(--theme-accent);padding-inline-start:7px}
     .mw .mw-dub-voice-row>span{flex:1 1 9rem;min-width:0}
@@ -182,7 +199,9 @@ export function renderMediaWorkbench(projects = []) {
             </div>
           </details>
           <div id="mw-dub-footer" class="mw-panel-footer">
-            <button id="mw-dub-generate" class="primary-action" type="submit" disabled>生成配音</button>
+            <button id="mw-dub-generate" class="primary-action" type="submit" disabled>
+              <span id="mw-dub-generate-label">生成配音</span><span id="mw-dub-spinner" class="mw-dub-spinner" aria-hidden="true" hidden></span>
+            </button>
             <p id="mw-dub-availability" class="ui-note" role="status" hidden></p>
           </div>
         </div>
