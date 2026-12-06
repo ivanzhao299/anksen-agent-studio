@@ -48,6 +48,17 @@ test('actual Console HTTP login, password rotation, page scope and Agent history
  for(const path of ['/media?project=anksen-agent-studio','/?project=anksen-agent-studio','/projects?project=anksen-agent-studio','/actions?project=jinhu-smart-park','/cockpit?project=jinhu-smart-park','/api/actions/latest','/api/actions/foreign-run','/api/action-log/latest','/api/governed-runs','/api/runtime/identity-usage']) assert.equal((await call(path)).status,403,path);
  assert.equal((await call('/api/actions/foreign-run/cancel',{})).status,403);
  response=await call('/media?project=jinhu-smart-park');assert.equal(response.status,200);const html=await response.text();assert.match(html,/影音工作台/);assert.doesNotMatch(html,/href="\/capability-apps(?:[?"])/);assert.doesNotMatch(html,/id="action-(?:project|log|run)/);
+ const releaseResponse=await fetch(base+'/health/version');
+ assert.equal(releaseResponse.headers.get('cache-control'),'no-store');
+ const {sha}=await releaseResponse.json();
+ assert.equal(html.match(/id="release-notice"[^>]*data-release-sha="([^"]+)" hidden/)?.[1],sha);
+ assert.match(html,/src="\/assets\/release-notice\.js"/);
+ const refreshed=await call('/media?project=jinhu-smart-park');
+ assert.equal(refreshed.status,200);
+ assert.equal(refreshed.headers.has('set-cookie'),false);
+ assert.match(await refreshed.text(),/id="release-notice"/);
+ const signedOut=await fetch(base+'/media?project=jinhu-smart-park');
+ assert.doesNotMatch(await signedOut.text(),/id="release-notice"/);
  assert.equal((await call('/api/media-workbench/projects/jinhu-smart-park/state')).status,200);
  assert.equal((await call('/api/media-workbench/projects/anksen-agent-studio/state')).status,403);
  response=await call('/api/access/login',{username:'xuwanxi',password:'localmedia888'});assert.equal((await response.json()).next,'/media?project=jinhu-smart-park');

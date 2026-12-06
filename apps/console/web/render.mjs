@@ -1618,7 +1618,7 @@ function themeOptions() {
   ].map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
 }
 
-function shell(content, activeId, model, data, auth = {}) {
+function shell(content, activeId, model, data, auth, releaseSha) {
   const route = consoleWebRoutes.find((item) => item.id === activeId) ?? consoleWebRoutes[0];
   const gated = data.access?.summary?.allow_anonymous_console_read !== true && !auth.authenticated;
   const forbidden = !gated && !evaluateConsoleRouteAccess(route.id, auth).allowed;
@@ -1628,6 +1628,16 @@ function shell(content, activeId, model, data, auth = {}) {
     ? accessRegisterPage(data)
     : accessLoginPage(data);
   const useAuthLayout = gated || authRoute;
+  const releaseNotice = !useAuthLayout && auth.authenticated && releaseSha ? `<aside id="release-notice" class="release-notice" data-release-sha="${escapeHtml(releaseSha)}" hidden>
+    <div class="release-notice-copy">
+      <strong role="status">新版本已上线</strong>
+      <span>请先保存正在编辑的内容，再刷新页面。</span>
+    </div>
+    <div class="release-notice-actions">
+      <button type="button" class="secondary" data-release-later>稍后</button>
+      <button type="button" class="primary-action" data-release-refresh>刷新页面</button>
+    </div>
+  </aside>` : "";
   const pageSurface = compactPageHeading(content, route.label);
   const mainContent = useAuthLayout ? gatedPage : (forbidden ? routeForbiddenPage(route, auth) : pageSurface.content);
   const headerClass = useAuthLayout ? "login-header" : "";
@@ -2710,6 +2720,11 @@ function shell(content, activeId, model, data, auth = {}) {
     html[data-theme] body.login-gated .auth-shell { width:min(460px,100%); grid-template-columns:minmax(0,1fr); }
     html[data-theme] body.login-gated .auth-side { min-width:0; border:0; }
     html[data-theme] body.login-gated .auth-status:empty { display:none; }
+    .release-notice:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-block:0 16px; padding:8px 14px; border:1px solid var(--theme-border); border-radius:12px; background:var(--theme-surface); color:var(--theme-text); }
+    .release-notice-copy { display:grid; gap:2px; min-width:0; line-height:1.5; }
+    .release-notice-copy span { color:var(--theme-text-soft); font-size:14px; }
+    .release-notice-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .release-notice-actions button { min-height:44px; min-width:44px; }
   ${surfaceStyles}
   </style>
 </head>
@@ -2728,7 +2743,8 @@ function shell(content, activeId, model, data, auth = {}) {
     ${headerMeta}
   </header>
   ${useAuthLayout ? "" : `<button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="关闭导航"></button>`}
-  <main>${useAuthLayout ? "" : `<div class="app-toolbar"><div style="display:flex;align-items:center;gap:10px"><button id="mobile-sidebar-toggle" class="mobile-sidebar-toggle" type="button" aria-label="打开导航">☰</button><div><h1>${escapeHtml(forbidden ? route.label : pageSurface.title)}</h1></div></div><div class="app-toolbar-actions"><span class="status-label pass">● ${escapeHtml(data.active_project_id ?? "Workspace")}</span><select id="theme-switch" class="theme-switch" aria-label="外观主题">${themeOptions()}</select><select id="language-switch" class="language-switch" aria-label="Language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></div></div>`}${mainContent}</main>
+  <main>${useAuthLayout ? "" : `<div class="app-toolbar"><div style="display:flex;align-items:center;gap:10px"><button id="mobile-sidebar-toggle" class="mobile-sidebar-toggle" type="button" aria-label="打开导航">☰</button><div><h1>${escapeHtml(forbidden ? route.label : pageSurface.title)}</h1></div></div><div class="app-toolbar-actions"><span class="status-label pass">● ${escapeHtml(data.active_project_id ?? "Workspace")}</span><select id="theme-switch" class="theme-switch" aria-label="外观主题">${themeOptions()}</select><select id="language-switch" class="language-switch" aria-label="Language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></div></div>`}${releaseNotice}${mainContent}</main>
+  ${releaseNotice ? '<script src="/assets/release-notice.js" defer></script>' : ""}
   ${interactiveScript()}
   ${surfaceEnhancements()}
   <script>
@@ -2776,6 +2792,7 @@ function shell(content, activeId, model, data, auth = {}) {
     const select = document.getElementById('language-switch');
     if (!select) return;
     const dictionary = {
+      '新版本已上线':'An update is available','请先保存正在编辑的内容，再刷新页面。':'Save your work before refreshing.','稍后':'Later','刷新页面':'Refresh page',
       '首页':'Home','运行':'Runs','领域中心':'Domain Center','项目':'Projects','报告':'Reports','运行管理':'Operations','设置':'Settings','任务':'Tasks','Agent':'Workers','运行时':'Runtime','治理':'Governance',
       '新建目标':'New goal','查看运行报告':'View reports','今日概览':'Today overview','当前进展':'Current progress','快捷入口':'Quick links','查看全部':'View all','打开':'Open',
       '你想让 Studio 完成什么？':'What should Studio accomplish?','开始执行':'Start execution','刷新状态':'Refresh','执行进度':'Execution progress','任务列表':'Tasks','执行结果':'Results','系统准备度':'Readiness',
@@ -3962,5 +3979,5 @@ export async function renderConsolePage(pathname = "/", auth = null, options = {
   const body = gated
     ? ""
     : await (contentById[route.id] ?? contentById.dashboard)();
-  return shell(body, route.id, model, data, resolvedAuth);
+  return shell(body, route.id, model, data, resolvedAuth, options.releaseSha);
 }

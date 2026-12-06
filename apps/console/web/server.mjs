@@ -97,6 +97,7 @@ const assetsDir = join(webDir, "assets");
 const staticAssets = new Map([
   ["/assets/access-administration.js", {path:join(assetsDir,"access-administration.js"),type:"text/javascript; charset=utf-8"}],
   ["/assets/anksen-logo.svg", { path: join(assetsDir, "anksen-logo.svg"), type: "image/svg+xml; charset=utf-8" }],
+  ["/assets/release-notice.js", { path: join(assetsDir, "release-notice.js"), type: "text/javascript; charset=utf-8" }],
   ["/assets/media-workbench.js", { path: join(assetsDir, "media-workbench.js"), type: "text/javascript; charset=utf-8" }],
   ["/assets/business-work-execution.js", { path: join(assetsDir, "business-work-execution.js"), type: "text/javascript; charset=utf-8" }]
 ]);
@@ -1093,6 +1094,7 @@ const server = createServer(async (request, response) => {
     }, {
       mediaProjectIds: mediaWorkbench.projectIds.filter(p => (accessContext.project_allowlist ?? []).some(x => x === "*" || x === p)),
       activeProjectId: requestedProject || undefined,
+      releaseSha: runningRelease.sha,
       accessContext
     });
     response.writeHead(200, {
