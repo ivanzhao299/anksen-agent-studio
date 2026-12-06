@@ -46,3 +46,15 @@ test('legacy bookmarks preserve project context and permissions stay compatible'
 });
 
 test('narrow release can disable existing startup schema writes without switching the business backend',async()=>{const source=await readFile(new URL('./server.mjs',import.meta.url),'utf8');assert.match(source,/createBusinessApplicationRuntime\(\{ repoRoot, initializeSchema: process.env.STUDIO_BUSINESS_SCHEMA_INIT !== "false" \}\)/);});
+
+test('designed and cloned auditions save into the shared voice library used by dubbing',async()=>{
+ const {renderMediaWorkbench}=await import('./media-workbench.mjs');
+ const html=renderMediaWorkbench(['jinhu-smart-park']);
+ assert.match(html,/id="mw-dub-design-audio"[\s\S]*id="mw-dub-design-name"[\s\S]*id="mw-dub-design-keep"[\s\S]*id="mw-dub-design-use"/);
+ assert.match(html,/<h2>试听对比<\/h2><div id="mw-keep"[^>]*hidden>[\s\S]*id="mw-keep-save"[\s\S]*id="mw-keep-use"[\s\S]*<\/div><div id="mw-voice-results">/);
+ const script=await readFile(new URL('./assets/media-workbench.js',import.meta.url),'utf8');
+ assert.match(script,/function saveAudition\(blobId,duration,name\)[\s\S]*operation:'profile',blobId,name,start:0,end:Math\.min\(30,/);
+ assert.equal(script.match(/await saveAudition\(/g)?.length,2);
+ assert.match(script,/data-keep="\$\{esc\(item\.taskId\)\}"/);
+ assert.match(script,/data-dub-clone/);
+});

@@ -151,3 +151,34 @@ test('linked clone requires consent and a successful preview before the owner ca
   await assert.rejects(m.artifact(other,sample),/NOT_FOUND/);
   assert.ok((await m.submit(owner,dub)).taskId);
 });
+
+test('a designed dubbing audition can be kept as an owner-scoped profile and used for dubbing', async t => {
+  const {m,a,broker}=await setup(t);
+  const other={...a,userId:'other'};
+  await broker.register({workerId:'mac-media-1',projects:[{projectId:a.projectId,pathRef:'local://media'}],
+    capabilities:['media.execute.v1'],lifecycle:{status:'READY'}});
+  await m.catalog({fields:[],operations:['separate','profile','dub']});
+  const complete=async (row,artifact)=> {
+    const task=await broker.claim('mac-media-1');
+    assert.equal(task.taskId,row.taskId);
+    const lease={leaseToken:task.lease.token,fencingToken:task.lease.fencingToken};
+    const upload=await m.workerOutput('mac-media-1',task.taskId,{...lease,name:'media.wav',size:bytes.length,sha256:hash});
+    await m.workerChunk('mac-media-1',task.taskId,lease,upload.upload_id,0,bytes);
+    const blob=await m.workerCompleteUpload('mac-media-1',task.taskId,lease,upload.upload_id);
+    const result={...lease,status:'SUCCEEDED',evidence:{media:artifact(blob.id)}};
+    await m.validateResult('mac-media-1',task.taskId,result);
+    await broker.complete('mac-media-1',task.taskId,result);
+    return blob.id;
+  };
+  const preview=await m.submit(a,{operation:'dub',requestId:'design',voiceKind:'custom',voiceId:'custom',style:'清晰沉稳的中年女声',preview:true});
+  const sample=await complete(preview,id=>({blobId:id,duration:6.4}));
+  const keep={operation:'profile',requestId:'keep',blobId:sample,name:'沉稳女声',start:0,end:6.4};
+  await assert.rejects(m.submit(other,{...keep,requestId:'steal'}),/NOT_FOUND/);
+  const profile=await m.submit(a,keep);
+  assert.equal(profile.assets[0].id,sample);
+  assert.equal(profile.draft,undefined);
+  await complete(profile,id=>({previewBlobId:id,referenceSeconds:6.4}));
+  const listed=(await m.dashboard(a)).items.find(x=>x.taskId===profile.taskId);
+  assert.equal(listed.status,'SUCCEEDED');
+  assert.ok((await m.submit(a,{operation:'dub',requestId:'use',voiceKind:'profile',voiceId:profile.taskId,text:'欢迎来到金湖。'})).taskId);
+});

@@ -171,6 +171,9 @@ export function renderMediaWorkbench(projects = []) {
               <button id="mw-dub-preview" type="button" disabled>生成试听</button>
               <p id="mw-dub-sample-status" role="status" hidden></p>
               <audio id="mw-dub-design-audio" aria-label="设计音色试听" controls preload="none" hidden></audio>
+              <div id="mw-dub-design-save" class="ui-field" hidden><label for="mw-dub-design-name">音色名称</label><div class="ui-field-row"><input id="mw-dub-design-name" maxlength="40"><button id="mw-dub-design-keep" type="button">保存到我的音色</button></div></div>
+              <p id="mw-dub-design-saved" class="mw-progress" role="status" hidden></p>
+              <button id="mw-dub-design-use" type="button" hidden>使用这个音色</button>
             </div>
           </div>
         </div>
@@ -280,7 +283,7 @@ export function renderMediaWorkbench(projects = []) {
       <div class="mw-panel-footer"><button id="mw-voice" type="button" class="primary-action">生成试听</button></div>
     </section>
   </div>
-  <section class="ui-section mw-results mw-dub-result"><h2>试听对比</h2><div id="mw-voice-results"></div></section>
+  <section class="ui-section mw-results mw-dub-result"><h2>试听对比</h2><div id="mw-keep" class="ui-result mw-result mw-stack" hidden><b id="mw-keep-title"></b><audio id="mw-keep-audio" aria-label="待保存的试听" controls preload="none"></audio><label>音色名称<input id="mw-keep-name" maxlength="40"></label><button id="mw-keep-save" class="primary-action" type="button">保存为配音音色</button><p id="mw-keep-status" class="mw-progress" role="status"></p><button id="mw-keep-use" type="button" hidden>去自动配音</button></div><div id="mw-voice-results"></div></section>
 </div>
 <div data-mw-page="video" hidden>
   <div class="mw-work-area">
