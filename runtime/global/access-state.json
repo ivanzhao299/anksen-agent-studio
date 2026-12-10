@@ -5,7 +5,7 @@
   "login_mode": "local_password_session",
   "allow_anonymous_console_read": false,
   "default_console_user_id": "studio-owner",
-  "session_ttl_hours": 12,
+  "session_ttl_hours": 720,
   "session_store_path": "runtime/local-services/access-sessions.json",
   "package_mode": "internal_preview_with_team_beta",
   "notes": [

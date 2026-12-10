@@ -20,6 +20,7 @@ import {
   loadAccessCenter,
   loginToAccessCenter,
   logoutFromAccessCenter,
+  renewLocalSession,
   resolveSessionContext,
   updateWorkspaceDomainCapabilities
 } from "../../../packages/access-center/lib/access-center-utils.mjs";
@@ -285,6 +286,10 @@ function sessionTokenFromRequest(request) {
   return parseCookies(request).anksen_session ?? "";
 }
 
+function secureCookies(request) {
+  return Boolean(identityRuntime) || String(request.headers["x-forwarded-proto"] ?? "") === "https";
+}
+
 function sessionCookie(token, ttlHours, secure = false) {
   return `anksen_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}; Max-Age=${Math.max(60, Number(ttlHours ?? 12) * 60 * 60)}`;
 }
@@ -328,6 +333,13 @@ const server = createServer(async (request, response) => {
       session_token: sessionToken,
       allow_default_user: false
     });
+    if (accessContext.authenticated && pathname !== "/api/access/logout" && !pathname.startsWith("/assets/")) {
+      const renewal = await renewLocalSession(accessBundle, sessionToken).catch((error) => {
+        console.error("Session renewal failed:", error instanceof Error ? error.message : error);
+        return null;
+      });
+      if (renewal) response.setHeader("set-cookie", sessionCookie(sessionToken, renewal.max_age_seconds / 3600, secureCookies(request)));
+    }
     if (
       (request.method === "GET" || request.method === "HEAD")
       && (pathname === "/login" || pathname === "/register")
@@ -395,7 +407,7 @@ const server = createServer(async (request, response) => {
       }
       const loginContext = await resolveSessionContext(await loadAccessCenter(), { session_token: result.token, allow_default_user: false });
       sendJson(response, 200, { ...result, next: sessionLanding(loginContext, mediaWorkbench.projectIds) }, {
-        "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, Boolean(identityRuntime) || String(request.headers["x-forwarded-proto"] ?? "") === "https")
+        "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, secureCookies(request))
       });
       return;
     }
@@ -589,7 +601,7 @@ const server = createServer(async (request, response) => {
           });
           passwordChangeFailures.delete(attemptKey);
           sendJson(response, 200, { status: result.status, session: result.session, revoked_session_count: result.revoked_session_count, audit_status: result.audit_status, next: accessContext.user?.must_change_password ? sessionLanding(accessContext, mediaWorkbench.projectIds, { passwordChanged: true }) : null }, {
-            "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, Boolean(identityRuntime) || String(request.headers["x-forwarded-proto"] ?? "") === "https")
+            "set-cookie": sessionCookie(result.token, accessBundle.policy.session_ttl_hours, secureCookies(request))
           });
         } catch (error) {
           if (error?.code === "CURRENT_PASSWORD_INVALID") passwordChangeFailures.set(attemptKey, { count: activeAttempt.count + 1, startedAt: activeAttempt.startedAt });

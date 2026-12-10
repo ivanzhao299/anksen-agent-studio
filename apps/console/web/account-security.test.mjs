@@ -56,10 +56,16 @@ test("password rotation accepts eight lowercase letters and preserves account da
     assert.equal((await access.authenticateLocalUser(afterBundle, "owner", "lakeview")).status, "ALLOW");
     assert.equal((await access.authenticateLocalUser(afterBundle, "owner", currentPassword)).status, "DENY");
     const after = structuredClone(afterBundle.users);
-    after.users.find(user => user.user_id === account.user_id).password_hash = account.password_hash;
+    const changed = after.users.find(user => user.user_id === account.user_id);
+    assert.equal(changed.auth_version, (account.auth_version ?? 0) + 1);
+    changed.password_hash = account.password_hash;
+    if (account.auth_version === undefined) delete changed.auth_version; else changed.auth_version = account.auth_version;
     assert.deepEqual(after, before);
     const sessions = JSON.parse(await readFile(join(root, "runtime/local-services/access-sessions.json"), "utf8"));
-    assert.ok(!sessions.sessions.some(session => session.session_token === previousSession.token));
+    assert.equal(sessions.sessions.length, 1);
+    assert.equal((await access.resolveSessionContext(afterBundle, { session_token: previousSession.token })).authenticated, false);
+    assert.equal((await access.resolveSessionContext(afterBundle, { session_token: result.token })).authenticated, true);
+    assert.ok(!JSON.stringify(sessions).includes(result.token));
     const audit = await readFile(join(root, "runtime/local-services/access-security-audit.jsonl"), "utf8");
     assert.ok(!audit.includes(currentPassword) && !audit.includes("lakeview") && !audit.includes(account.password_hash));
   } finally {

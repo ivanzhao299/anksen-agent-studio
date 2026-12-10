@@ -4,7 +4,7 @@
   "auth_mode": "local_password_session",
   "default_workspace_id": "anksen-agent-studio-local",
   "default_console_user_id": "studio-owner",
-  "session_ttl_hours": 12,
+  "session_ttl_hours": 720,
   "allow_anonymous_console_read": false,
   "capability_catalog": [
     "console.access",
