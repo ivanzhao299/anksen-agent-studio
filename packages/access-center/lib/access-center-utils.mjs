@@ -1,6 +1,6 @@
 import { readAdministration, persistAccessDocument, atomicJson } from "./access-admin-store.mjs";
 import { mediaPermissions, mediaPresetRoles } from "./media-permissions.mjs";
-import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -623,40 +623,53 @@ function sessionStorePath(bundle) {
   return resolve(repoRoot, bundle.state.session_store_path ?? "runtime/local-services/access-sessions.json");
 }
 
-async function readSessionStore(bundle) {
-  const storePath = sessionStorePath(bundle);
-  const store = await readJson(storePath, {
-    schema_version: 1,
-    workspace_id: bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
-    sessions: []
-  });
-  const now = Date.now();
-  const sessions = (store.sessions ?? []).filter((session) => Date.parse(session.expires_at ?? "") > now);
-  if (sessions.length !== (store.sessions ?? []).length) {
-    await writeJson(storePath, {
-      schema_version: 1,
-      workspace_id: store.workspace_id ?? bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
-      sessions
-    });
-  }
-  return {
-    path: storePath,
-    data: {
-      schema_version: 1,
-      workspace_id: store.workspace_id ?? bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
-      sessions
-    }
-  };
+export const maxSessionsPerUser = 5;
+const maxSessionAgeMs = 90 * 24 * 60 * 60 * 1000;
+const sessionRenewalIntervalMs = 24 * 60 * 60 * 1000;
+const sessionMutationQueues = new Map();
+
+function sessionTokenHash(token) {
+  return createHash("sha256").update(String(token)).digest("hex");
 }
 
-async function writeSessionStore(bundle, sessions) {
+// Sessions saved before tokens were hashed keep working: they are hashed here and on the next write.
+function normalizeSession({ session_token: legacyToken, ...session }) {
+  return session.session_token_hash || !legacyToken
+    ? session
+    : { ...session, session_token_hash: sessionTokenHash(legacyToken) };
+}
+
+function sessionExpiry(bundle, createdAt, now) {
+  const ttl = Number(bundle.policy.session_ttl_hours ?? 12) * 60 * 60 * 1000;
+  return Math.min(now + ttl, Date.parse(createdAt) + maxSessionAgeMs);
+}
+
+async function readSessionStore(bundle) {
+  const store = await readJson(sessionStorePath(bundle), { sessions: [] });
+  const now = Date.now();
+  return (store.sessions ?? [])
+    .filter((session) => Date.parse(session.expires_at ?? "") > now)
+    .map(normalizeSession);
+}
+
+// Every change re-reads the store inside one queue, so a late write cannot restore a revoked session.
+// The Console server process is the only writer.
+async function mutateSessionStore(bundle, operation) {
   const storePath = sessionStorePath(bundle);
-  await writeJson(storePath, {
-    schema_version: 1,
-    workspace_id: bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
-    sessions
+  const previous = sessionMutationQueues.get(storePath) ?? Promise.resolve();
+  const run = previous.then(async () => {
+    const { sessions, result } = operation(await readSessionStore(bundle));
+    if (sessions) {
+      await writeJson(storePath, {
+        schema_version: 1,
+        workspace_id: bundle.state.workspace_id ?? bundle.policy.default_workspace_id,
+        sessions
+      });
+    }
+    return result;
   });
-  return storePath;
+  sessionMutationQueues.set(storePath, run.catch(() => {}));
+  return run;
 }
 
 export async function loadAccessCenter() {
@@ -804,12 +817,12 @@ export async function createLocalSession(bundle, context, metadata = {}) {
   if (!context?.authenticated || !context?.user?.user_id) {
     throw new Error("Authenticated user context is required before creating a session.");
   }
-  const { data } = await readSessionStore(bundle);
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + Number(bundle.policy.session_ttl_hours ?? 12) * 60 * 60 * 1000);
+  const expiresAt = new Date(sessionExpiry(bundle, now.toISOString(), now.getTime()));
+  const token = randomUUID();
   const session = {
     session_id: `session-${randomUUID()}`,
-    session_token: randomUUID(),
+    session_token_hash: sessionTokenHash(token),
     workspace_id: context.workspace_id,
     user_id: context.user.user_id,
     auth_version: context.user.auth_version ?? 0,
@@ -820,19 +833,44 @@ export async function createLocalSession(bundle, context, metadata = {}) {
     bind_address: "127.0.0.1",
     user_agent: String(metadata.user_agent ?? "unknown").slice(0, 240)
   };
-  const nextSessions = [...(data.sessions ?? []).filter((item) => item.user_id !== session.user_id), session];
-  await writeSessionStore(bundle, nextSessions);
+  await mutateSessionStore(bundle, (sessions) => {
+    const kept = sessions
+      .filter((item) => item.user_id === session.user_id && (item.auth_version ?? 0) === session.auth_version)
+      .sort((a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at))
+      .slice(0, maxSessionsPerUser - 1);
+    return { sessions: [...sessions.filter((item) => item.user_id !== session.user_id), ...kept, session] };
+  });
   return {
-    token: session.session_token,
+    token,
     session: maskSession(session)
   };
 }
 
 export async function revokeLocalSession(bundle, token) {
-  const { data } = await readSessionStore(bundle);
-  const nextSessions = (data.sessions ?? []).filter((session) => session.session_token !== token);
-  await writeSessionStore(bundle, nextSessions);
-  return nextSessions.length !== (data.sessions ?? []).length;
+  const hash = sessionTokenHash(token);
+  return mutateSessionStore(bundle, (sessions) => {
+    const kept = sessions.filter((session) => session.session_token_hash !== hash);
+    return { sessions: kept, result: kept.length !== sessions.length };
+  });
+}
+
+// Extends a session in use, at most once a day. Returns the new cookie lifetime, or null when unchanged.
+export async function renewLocalSession(bundle, token) {
+  const hash = sessionTokenHash(token);
+  const due = (session, now) => session.session_token_hash === hash
+    && sessionExpiry(bundle, session.created_at, now) - Date.parse(session.expires_at) >= sessionRenewalIntervalMs;
+  if (!(await readSessionStore(bundle)).some((session) => due(session, Date.now()))) return null;
+  return mutateSessionStore(bundle, (sessions) => {
+    const now = Date.now();
+    const session = sessions.find((item) => due(item, now));
+    if (!session) return { result: null };
+    const expiresAt = sessionExpiry(bundle, session.created_at, now);
+    const renewed = { ...session, expires_at: new Date(expiresAt).toISOString(), last_seen_at: new Date(now).toISOString() };
+    return {
+      sessions: sessions.map((item) => item === session ? renewed : item),
+      result: { max_age_seconds: Math.floor((expiresAt - now) / 1000) }
+    };
+  });
 }
 
 export async function resolveSessionContext(bundle, options = {}) {
@@ -843,8 +881,8 @@ export async function resolveSessionContext(bundle, options = {}) {
       ? resolveUserProfile(bundle, bundle.policy.default_console_user_id)
       : defaultAnonymousContext(bundle);
   }
-  const { data } = await readSessionStore(bundle);
-  const session = (data.sessions ?? []).find((item) => item.session_token === token) ?? null;
+  const hash = sessionTokenHash(token);
+  const session = (await readSessionStore(bundle)).find((item) => item.session_token_hash === hash) ?? null;
   if (!session) return allowDefaultUser ? resolveUserProfile(bundle, bundle.policy.default_console_user_id) : defaultAnonymousContext(bundle);
   const user = bundle.indexes.usersById.get(session.user_id) ?? null;
   if ((session.auth_version ?? 0) !== (user?.auth_version ?? 0)) return defaultAnonymousContext(bundle);
@@ -1144,7 +1182,8 @@ export async function resetStudioUserPassword(bundle, userOrUsername, nextPasswo
   const salt = `anksen-${slugifySegment(user.username, "user")}-${Date.now().toString(36)}`;
   const nextUser = {
     ...document.users[index],
-    password_hash: passwordHash(String(nextPassword), salt)
+    password_hash: passwordHash(String(nextPassword), salt),
+    auth_version: (user.auth_version ?? 0) + 1
   };
   document.users[index] = nextUser;
   const writtenPath = await persistUsersDocument(document);
@@ -1192,12 +1231,13 @@ export async function changeOwnStudioPassword(bundle, input = {}) {
   const document = ensureUserDocument(bundle);
   const index = document.users.findIndex((item) => item.user_id === user.user_id);
   const salt = `anksen-${slugifySegment(user.username, "user")}-${Date.now().toString(36)}`;
-  document.users[index] = { ...document.users[index], password_hash: passwordHash(nextPassword, salt), ...(user.must_change_password ? {must_change_password:false} : {}) };
+  document.users[index] = { ...document.users[index], password_hash: passwordHash(nextPassword, salt), auth_version: (user.auth_version ?? 0) + 1, ...(user.must_change_password ? {must_change_password:false} : {}) };
   await persistUsersDocument(document);
 
-  const { data } = await readSessionStore(bundle);
-  const revokedSessionCount = (data.sessions ?? []).filter((session) => session.user_id === user.user_id).length;
-  await writeSessionStore(bundle, (data.sessions ?? []).filter((session) => session.user_id !== user.user_id));
+  const revokedSessionCount = await mutateSessionStore(bundle, (sessions) => {
+    const kept = sessions.filter((session) => session.user_id !== user.user_id);
+    return { sessions: kept, result: sessions.length - kept.length };
+  });
   const refreshedBundle = await loadAccessCenter();
   const context = buildProfile(refreshedBundle, refreshedBundle.indexes.usersById.get(user.user_id));
   const created = await createLocalSession(refreshedBundle, context, { user_agent: input.user_agent ?? "unknown" });

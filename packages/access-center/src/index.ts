@@ -101,7 +101,7 @@ export interface AccessState {
 
 export interface LocalSessionRecord {
   readonly session_id: string;
-  readonly session_token: string;
+  readonly session_token_hash: string;
   readonly workspace_id: string;
   readonly user_id: string;
   readonly auth_source: AccessAuthMode;
