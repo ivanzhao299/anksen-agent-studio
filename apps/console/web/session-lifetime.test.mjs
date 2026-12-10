@@ -66,6 +66,12 @@ test("sessions last 30 days, renew at most daily and stop at 90 days", async () 
   await age({ created_at: iso(-80 * DAY), expires_at: iso(2 * DAY) });
   near((await renew(token)).max_age_seconds * 1000, 10 * DAY);
   assert.equal(await renew(token), null);
+  const capped = (await store())[0].expires_at;
+  await age({ last_seen_at: iso(-2 * DAY) });
+  assert.ok(await renew(token));
+  near(Date.parse((await store())[0].last_seen_at), Date.now());
+  near(Date.parse((await store())[0].expires_at), Date.parse(capped));
+  assert.equal(await renew(token), null);
   await age({ expires_at: iso(-1) });
   assert.equal(await valid(token), false);
   assert.equal(await renew(token), null);

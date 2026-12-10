@@ -854,11 +854,12 @@ export async function revokeLocalSession(bundle, token) {
   });
 }
 
-// Extends a session in use, at most once a day. Returns the new cookie lifetime, or null when unchanged.
+// Extends a session in use and records the activity, at most once a day. Returns the new cookie lifetime, or null when unchanged.
 export async function renewLocalSession(bundle, token) {
   const hash = sessionTokenHash(token);
   const due = (session, now) => session.session_token_hash === hash
-    && sessionExpiry(bundle, session.created_at, now) - Date.parse(session.expires_at) >= sessionRenewalIntervalMs;
+    && (sessionExpiry(bundle, session.created_at, now) - Date.parse(session.expires_at) >= sessionRenewalIntervalMs
+      || now - Date.parse(session.last_seen_at) >= sessionRenewalIntervalMs);
   if (!(await readSessionStore(bundle)).some((session) => due(session, Date.now()))) return null;
   return mutateSessionStore(bundle, (sessions) => {
     const now = Date.now();
