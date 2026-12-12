@@ -123,9 +123,9 @@ test("one workbench identity maps to one Studio account and can be unbound", asy
 });
 
 // --- HTTP flow with stub Studio session functions ---
-function harness({ sso, authenticated = null, users = { owner: { user_id: "owner", status: "ACTIVE", auth_version: 0 } } }) {
+function harness({ sso, authenticated = null, users = { owner: { user_id: "owner", status: "ACTIVE", auth_version: 0 } }, liveSessions = new Set(["session-1"]) }) {
   const sessions = [];
-  const accessContext = authenticated ? { authenticated: true, user: users[authenticated] } : { authenticated: false };
+  const accessContext = authenticated ? { authenticated: true, user: users[authenticated], session: { session_id: "session-1" } } : { authenticated: false };
   const run = async (method, path, { cookie = "", origin = "https://studio.example.test" } = {}) => {
     const url = new URL(path, "http://127.0.0.1");
     const res = { status: 0, headers: {}, body: "", writeHead(status, headers = {}) { this.status = status; this.headers = headers; }, end(body = "") { this.body = String(body); } };
@@ -137,6 +137,7 @@ function harness({ sso, authenticated = null, users = { owner: { user_id: "owner
       sendJson: (response, status, value) => { response.writeHead(status, {}); response.end(JSON.stringify(value)); },
       readJsonBody: async () => ({}), requireSameOrigin: (request) => request.headers.origin === "https://studio.example.test",
       landing: () => "/", sessionCookie: (token) => `anksen_session=${token}; SameSite=Strict`,
+      sessionActive: async (sessionId, userId) => liveSessions.has(sessionId) && userId === authenticated,
       createSession: async (userId, metadata) => { sessions.push({ userId, metadata }); return { token: "session-token", context: { user: users[userId] } }; }
     });
     return { handled, res, sessions };
@@ -198,6 +199,20 @@ test("HTTP: binding links the identity to the account that started it", async ()
   assert.equal(blocked.res.status, 403);
   const unbound = await run("POST", "/api/access/workbench/unbind");
   assert.equal(JSON.parse(unbound.res.body).status, "UNBOUND");
+});
+
+test("HTTP: signing out before the callback cancels the binding", async () => {
+  const dataRoot = await mkdtemp(join(root, "http4-"));
+  const sso = new WorkbenchSso({ config, dataRoot, fetchImpl: provider(goodClaims()).fetchImpl });
+  const liveSessions = new Set(["session-1"]);
+  const run = harness({ sso, authenticated: "owner", liveSessions });
+  const start = await run("GET", "/auth/workbench/start?mode=bind");
+  nonceSeen = new URL(start.res.headers.location).searchParams.get("nonce");
+  const state = new URL(start.res.headers.location).searchParams.get("state");
+  liveSessions.delete("session-1");
+  const result = await run("GET", `/auth/workbench/callback?code=c&state=${state}`, { cookie: txCookie(start.res) });
+  assert.equal(result.res.headers.location, "/login?workbench=failed");
+  assert.equal(await sso.findUserId({ iss: ISSUER, sub: "user-uuid-1" }), null);
 });
 
 test("HTTP: when switched off the start page falls back to the password login", async () => {

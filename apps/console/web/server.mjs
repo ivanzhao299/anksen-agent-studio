@@ -14,7 +14,7 @@ import {
   accessDataRoot,
   accessSecuritySummary,
   changeOwnStudioPassword,
-  createLocalSession,
+  createLocalSession, isLocalSessionActive,
   createAccessInvite,
   currentSessionSummary,
   evaluateConsoleActionAccess,
@@ -369,6 +369,7 @@ const server = createServer(async (request, response) => {
       secure: secureCookies(request), sendJson, readJsonBody, requireSameOrigin,
       landing: (context) => sessionLanding(context, mediaWorkbench.projectIds),
       sessionCookie: (token) => sessionCookie(token, accessBundle.policy.session_ttl_hours, secureCookies(request)),
+      sessionActive: (sessionId, userId) => isLocalSessionActive(accessBundle, sessionId, userId),
       createSession: async (userId, metadata) => {
         const context = resolveUserProfile(accessBundle, userId);
         const created = await createLocalSession(accessBundle, context, metadata);

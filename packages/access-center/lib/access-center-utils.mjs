@@ -874,6 +874,14 @@ export async function renewLocalSession(bundle, token) {
   });
 }
 
+// True while the session is unexpired, not revoked and still matches the user's current sign-in version.
+export async function isLocalSessionActive(bundle, sessionId, userId) {
+  const session = (await readSessionStore(bundle)).find((item) => item.session_id === sessionId) ?? null;
+  if (!session || session.user_id !== userId) return false;
+  const user = bundle.indexes.usersById.get(userId) ?? null;
+  return Boolean(user) && (session.auth_version ?? 0) === (user.auth_version ?? 0);
+}
+
 export async function resolveSessionContext(bundle, options = {}) {
   const token = String(options.session_token ?? "").trim();
   const allowDefaultUser = options.allow_default_user === true;

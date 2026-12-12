@@ -17,7 +17,7 @@ function continueInStudio(response, location, cookies) {
 }
 
 // Handles /auth/workbench/* and /api/access/workbench*. Returns true when the request was answered.
-export async function handleWorkbenchSso({ request, response, pathname, url, sso, accessBundle, accessContext, parseCookies, secure, sendJson, readJsonBody, requireSameOrigin, createSession, sessionCookie, landing }) {
+export async function handleWorkbenchSso({ request, response, pathname, url, sso, accessBundle, accessContext, parseCookies, secure, sendJson, readJsonBody, requireSameOrigin, createSession, sessionActive, sessionCookie, landing }) {
   const isPage = pathname === WORKBENCH_START_PATH || pathname === WORKBENCH_CALLBACK_PATH;
   const isApi = pathname === "/api/access/workbench" || pathname === "/api/access/workbench/unbind";
   if (!isPage && !isApi) return false;
@@ -51,7 +51,7 @@ export async function handleWorkbenchSso({ request, response, pathname, url, sso
     if (mode === "login" && accessContext.authenticated) { redirect(response, next || landing(accessContext)); return true; }
     if (mode === "bind" && !accessContext.authenticated) { redirect(response, "/login"); return true; }
     try {
-      const started = await sso.start({ mode, next: mode === "bind" ? "/account" : next, user: mode === "bind" ? accessContext.user : null });
+      const started = await sso.start({ mode, next: mode === "bind" ? "/account" : next, user: mode === "bind" ? accessContext.user : null, sessionId: mode === "bind" ? accessContext.session?.session_id : null });
       redirect(response, started.location, [workbenchTxCookie(started.browserKey, secure)]);
     } catch (error) {
       console.error("Workbench sign-in start failed:", error?.code ?? error?.message ?? error);
@@ -75,7 +75,9 @@ export async function handleWorkbenchSso({ request, response, pathname, url, sso
 
   if (result.mode === "bind") {
     const user = accessBundle.indexes.usersById.get(result.userId) ?? null;
-    if (!user || user.status !== "ACTIVE" || (user.auth_version ?? 0) !== result.authVersion) { redirect(response, "/login?workbench=failed", [clearTx]); return true; }
+    // The Studio session that started binding must still be signed in, so a logout in between cancels it.
+    const stillSignedIn = result.sessionId ? await sessionActive(result.sessionId, result.userId) : false;
+    if (!stillSignedIn || !user || user.status !== "ACTIVE" || (user.auth_version ?? 0) !== result.authVersion) { redirect(response, "/login?workbench=failed", [clearTx]); return true; }
     try {
       await sso.bind(result.identity, user.user_id);
       redirect(response, "/account?workbench=bound", [clearTx]);

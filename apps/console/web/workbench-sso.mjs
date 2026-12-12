@@ -154,8 +154,8 @@ export class WorkbenchSso {
   }
 
   // mode "login" signs in by binding; mode "bind" links the identity to the signed-in account (user id fixed here, on the server).
-  async start({ mode = "login", next = "", user = null } = {}) {
-    if (mode === "bind" && !user?.user_id) throw new WorkbenchSsoError("BIND_REQUIRES_SESSION", "Binding requires a signed-in Studio account.");
+  async start({ mode = "login", next = "", user = null, sessionId = null } = {}) {
+    if (mode === "bind" && (!user?.user_id || !sessionId)) throw new WorkbenchSsoError("BIND_REQUIRES_SESSION", "Binding requires a signed-in Studio account.");
     const metadata = await this.providerMetadata();
     this.pruneTransactions();
     const state = randomToken();
@@ -170,6 +170,7 @@ export class WorkbenchSso {
       browserKeyHash: createHash("sha256").update(browserKey).digest("hex"),
       userId: mode === "bind" ? user.user_id : null,
       authVersion: mode === "bind" ? (user.auth_version ?? 0) : null,
+      sessionId: mode === "bind" ? String(sessionId) : null,
       expiresAt: this.now() + TRANSACTION_TTL_MS
     });
     const authorize = new URL(metadata.authorization_endpoint);
@@ -216,6 +217,7 @@ export class WorkbenchSso {
       next: transaction.next,
       userId: transaction.userId,
       authVersion: transaction.authVersion,
+      sessionId: transaction.sessionId,
       identity: { iss: claims.iss, sub: claims.sub, name: String(claims.name ?? claims.displayName ?? claims.preferred_username ?? "").slice(0, 120) }
     };
   }
