@@ -297,7 +297,28 @@ function authVisualPanel() {
   </div>`;
 }
 
-function accessLoginPage(_data) {
+const workbenchMessages = {
+  unbound: "这个工作台账号还没绑定 Studio 账号。请先用密码登录，再到「账户与安全」里绑定。",
+  disabled: "对应的 Studio 账号未启用，请联系管理员。",
+  failed: "工作台登录没有完成，请重试，或用密码登录。",
+  off: "工作台账号登录暂未开放，请用密码登录。",
+  bound: "已绑定工作台账号，下次可直接用工作台账号登录。",
+  taken: "这个工作台账号已绑定其他 Studio 账号。",
+  already: "当前账号已绑定另一个工作台账号，请先解绑。"
+};
+
+// Shows the result passed back by /auth/workbench/* in the given status element.
+function workbenchNoticeScript(elementId) {
+  return `<script>(()=>{const messages=${JSON.stringify(workbenchMessages).replace(/</g, "\\u003c")},code=new URLSearchParams(location.search).get('workbench'),el=document.getElementById(${JSON.stringify(elementId)});if(!code||!messages[code]||!el)return;el.textContent=messages[code];el.className='help auth-status '+(code==='bound'?'success':'error');})();</script>`;
+}
+
+function workbenchLoginEntry(data) {
+  if (!data.workbenchSso) return "";
+  return `<a class="secondary auth-workbench-link" href="/auth/workbench/start">${escapeHtml(data.workbenchSso.label || "工作台账号登录")}</a>
+      <div class="auth-divider" role="separator"><span>或用密码登录</span></div>`;
+}
+
+function accessLoginPage(data) {
   return `<section class="auth-shell">
     <div class="auth-side">
       <div class="auth-card-head">
@@ -305,6 +326,7 @@ function accessLoginPage(_data) {
         <h3>登录工作台</h3>
 
       </div>
+      ${workbenchLoginEntry(data)}
       <form id="auth-login-form" class="auth-form">
         <div>
           <label for="auth-username">用户名</label>
@@ -320,7 +342,7 @@ function accessLoginPage(_data) {
         <p id="auth-status" class="help auth-status-copy" role="status" aria-live="polite"></p><a class="auth-secondary-link" href="/register">申请加入</a>
       </form>
     </div>
-  </section>`;
+  </section>${workbenchNoticeScript("auth-status")}`;
 }
 
 function accessRegisterPage(_data) {
@@ -2085,6 +2107,10 @@ function shell(content, activeId, model, data, auth, releaseSha) {
     .auth-path-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; max-width: 320px; }
     .auth-link-button { min-height: 46px; border-radius: 12px; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; }
     .auth-form .button-row { margin-top: 4px; }
+    .auth-workbench-link { display:flex; align-items:center; justify-content:center; min-height:46px; margin-top:24px; border-radius:12px; text-decoration:none; font-weight:600; }
+    .auth-divider { display:flex; align-items:center; gap:10px; margin-top:18px; color:var(--muted, #748aa5); font-size:13px; }
+    .auth-divider::before, .auth-divider::after { content:""; flex:1; border-top:1px solid currentColor; opacity:.35; }
+    .auth-divider + .auth-form { margin-top:12px; }
     .auth-status-copy { margin-top: 2px; font-size: 12px; color: #64748b; }
     .auth-status-copy a { color: #2563eb; font-weight: 800; text-decoration: none; }
     .auth-status.error { color: var(--red); }
@@ -3678,13 +3704,20 @@ function pageActions(data) {
   </script>`;
 }
 
-function pageAccount(auth = {}) {
+function workbenchBindingPanel(workbenchSso) {
+  if (!workbenchSso) return "";
+  return `<section class="panel" id="workbench-binding"><div class="section-head small"><div><h2>工作台账号</h2><p class="help" id="workbench-binding-state">正在读取…</p></div><div class="button-row"><a class="primary-action" id="workbench-bind" href="/auth/workbench/start?mode=bind" hidden>绑定工作台账号</a><button class="secondary" id="workbench-unbind" type="button" hidden>解除绑定</button></div></div><p class="help" id="workbench-binding-status" role="status" aria-live="polite"></p></section>
+  <script>(()=>{const q=id=>document.getElementById(id),state=q('workbench-binding-state'),bind=q('workbench-bind'),unbind=q('workbench-unbind'),status=q('workbench-binding-status');const load=async()=>{try{const response=await fetch('/api/access/workbench',{cache:'no-store'}),body=await response.json();if(!response.ok)throw new Error(body.reason||body.status);const bound=body.binding&&body.binding.bound;state.textContent=bound?'已绑定'+(body.binding.name?'：'+body.binding.name:'')+'。可以用工作台账号直接登录。':'未绑定。绑定后可以用工作台账号直接登录。';bind.hidden=bound;unbind.hidden=!bound;}catch(error){state.textContent='读取失败：'+error.message;}};unbind.addEventListener('click',async()=>{if(!confirm('解除后不能再用工作台账号登录这个 Studio 账号，确定吗？'))return;unbind.disabled=true;try{const response=await fetch('/api/access/workbench/unbind',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}),body=await response.json();if(!response.ok)throw new Error(body.reason||body.status);status.textContent='已解除绑定。';status.className='help auth-status success';await load();}catch(error){status.textContent=error.message;status.className='help auth-status error';}finally{unbind.disabled=false;}});load();})();</script>${workbenchNoticeScript("workbench-binding-status")}`;
+}
+
+function pageAccount(auth = {}, workbenchSso = null) {
   const user = auth.user ?? {};
   const role = auth.roles?.[0]?.display_name || auth.roles?.[0]?.role_id || "已授权用户";
   const session = auth.session ?? {};
   return `<section class="hero"><div><h1>账户与安全</h1></div><span class="status-label pass">本地身份 · 已认证</span></section>
   <section class="account-security-grid"><div class="panel"><div class="section-head small"><h2>当前账号</h2><span class="pill">Access Center</span></div><div class="account-fact"><span>显示名称</span><strong>${escapeHtml(user.display_name || user.username || "—")}</strong></div><div class="account-fact"><span>用户名</span><strong>${escapeHtml(user.username || "—")}</strong></div><div class="account-fact"><span>角色</span><strong>${escapeHtml(role)}</strong></div><div class="account-fact"><span>认证来源</span><strong>${escapeHtml(auth.auth_source || "local_password_session")}</strong></div><div class="account-fact"><span>会话创建</span><strong>${escapeHtml(session.created_at ? new Date(session.created_at).toLocaleString("zh-CN") : "—")}</strong></div><div class="account-fact"><span>会话到期</span><strong>${escapeHtml(session.expires_at ? new Date(session.expires_at).toLocaleString("zh-CN") : "—")}</strong></div></div>
   <div class="panel"><div class="section-head small"><div><h2>修改密码</h2><p class="help">修改成功后，其他登录会话将退出。</p></div><span class="status-label local">会话自动轮换</span></div><form id="password-change-form" autocomplete="off"><label for="current-password">当前密码</label><div class="password-field"><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required><button class="password-toggle" type="button" data-password-toggle="current-password" aria-label="显示当前密码">显示</button></div><label for="new-password" style="display:block;margin-top:12px">新密码</label><div class="password-field"><input id="new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" required><button class="password-toggle" type="button" data-password-toggle="new-password" aria-label="显示新密码">显示</button></div><label for="confirm-password" style="display:block;margin-top:12px">确认新密码</label><div class="password-field"><input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required><button class="password-toggle" type="button" data-password-toggle="confirm-password" aria-label="显示确认密码">显示</button></div><div id="password-requirements" class="password-requirements"><span data-rule="length" class="password-requirement">至少 8 个字符</span><span data-rule="space" class="password-requirement">不含空格</span><span data-rule="username" class="password-requirement">不包含用户名</span><span data-rule="common" class="password-requirement">避开常见弱密码</span><span data-rule="match" class="password-requirement">两次输入一致</span></div><div class="button-row"><button id="password-submit" class="primary-action" type="submit" disabled>更新密码</button></div><p id="password-change-status" class="help" role="status" aria-live="polite">请输入当前密码和符合要求的新密码。</p></form></div></section>
+  ${workbenchBindingPanel(workbenchSso)}
   <section class="panel"><div class="section-head small"><div><h2>安全活动</h2></div><button id="security-refresh" class="secondary" type="button">刷新</button></div><div id="security-events"><p class="help">正在读取安全活动…</p></div></section>
   <script>(()=>{const q=id=>document.getElementById(id),form=q('password-change-form'),current=q('current-password'),next=q('new-password'),confirm=q('confirm-password'),submit=q('password-submit'),status=q('password-change-status'),events=q('security-events'),username=${JSON.stringify(String(user.username ?? "").toLowerCase())},esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));const evaluatePassword=${evaluateStudioPassword.toString()};const rules=()=>{const value=next.value,policy=evaluatePassword(value,username).checks,checks={length:policy.minimum_length,space:policy.no_whitespace,username:policy.excludes_username,common:policy.not_common,match:value.length>0&&value===confirm.value};Object.entries(checks).forEach(([key,pass])=>document.querySelector('[data-rule="'+key+'"]').classList.toggle('pass',pass));submit.disabled=!(current.value&&Object.values(checks).every(Boolean));return checks;};[current,next,confirm].forEach(input=>input.addEventListener('input',rules));document.querySelectorAll('[data-password-toggle]').forEach(button=>button.onclick=()=>{const input=q(button.dataset.passwordToggle),show=input.type==='password';input.type=show?'text':'password';button.textContent=show?'隐藏':'显示';button.setAttribute('aria-label',(show?'隐藏':'显示')+input.labels?.[0]?.textContent);});const renderEvents=list=>{events.innerHTML=list.length?list.map(item=>'<div class="security-event"><div><strong>'+esc(item.event_type==='PASSWORD_CHANGED'?'密码已更新':'密码更新被拒绝')+'</strong><p class="help">'+(item.event_type==='PASSWORD_CHANGED'?'旧会话已撤销 '+Number(item.revoked_session_count||0)+' 个':'原因：当前密码验证失败')+'</p></div><time>'+esc(new Date(item.occurred_at).toLocaleString())+'</time></div>').join(''):'<p class="help">当前账号还没有密码安全事件。</p>';};const load=async()=>{const response=await fetch('/api/access/security',{cache:'no-store'}),body=await response.json();if(!response.ok)throw new Error(body.reason||'无法读取安全活动');renderEvents(body.recent_events||[]);};q('security-refresh').onclick=()=>load().catch(error=>events.innerHTML='<p class="help">'+esc(error.message)+'</p>');form.onsubmit=async event=>{event.preventDefault();if(!Object.values(rules()).every(Boolean))return;submit.disabled=true;status.className='help';status.textContent='正在验证当前密码并轮换会话…';try{const response=await fetch('/api/access/security',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({currentPassword:current.value,newPassword:next.value})}),body=await response.json();current.value='';next.value='';confirm.value='';rules();if(!response.ok)throw new Error(body.reason||'密码更新失败');if(body.next){window.location.assign(body.next);return;}status.className='help success-text';status.textContent='密码已更新，旧会话已撤销 '+Number(body.revoked_session_count||0)+' 个。当前浏览器已获得新会话。';await load();}catch(error){status.className='help error-text';status.textContent=error.message;}finally{rules();}};load().catch(error=>events.innerHTML='<p class="help">'+esc(error.message)+'</p>');})();</script>`;
 }
@@ -4237,6 +4270,7 @@ export async function renderConsolePage(pathname = "/", auth = null, options = {
   const data = await loadConsoleLocalData(options);
   const resolvedAuth = normalizeRenderAuth(auth, data);
   data.renderAuth = resolvedAuth;
+  data.workbenchSso = options.workbenchSso ?? null;
   data.authView = pathname === "/register" ? "register" : "login";
   data.authRoute = pathname === "/login" || pathname === "/register";
   const model = await buildConsoleDashboardModel(options);
@@ -4272,7 +4306,7 @@ export async function renderConsolePage(pathname = "/", auth = null, options = {
     actions: () => pageActions(data),
     accessAdmin: () => renderAccessAdministration(),
     config: () => pageConfig(data),
-    account: () => pageAccount(resolvedAuth),
+    account: () => pageAccount(resolvedAuth, data.workbenchSso),
     memory: () => pageMemory(data),
     pilotStatus: () => pagePilotStatus(data)
   };

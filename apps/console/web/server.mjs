@@ -11,8 +11,10 @@ import { dirname, join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
+  accessDataRoot,
   accessSecuritySummary,
   changeOwnStudioPassword,
+  createLocalSession, isLocalSessionActive,
   createAccessInvite,
   currentSessionSummary,
   evaluateConsoleActionAccess,
@@ -22,6 +24,7 @@ import {
   logoutFromAccessCenter,
   renewLocalSession,
   resolveSessionContext,
+  resolveUserProfile,
   updateWorkspaceDomainCapabilities
 } from "../../../packages/access-center/lib/access-center-utils.mjs";
 import { AutonomousExecutionCenter } from "../../../packages/orchestrator-core/lib/autonomous-execution-center.mjs";
@@ -73,6 +76,8 @@ import { createStudioMcpRequestHandler } from "../../../packages/orchestrator-co
 import { assertRepositoryIdentity } from "../../../packages/orchestrator-core/lib/repository-identity.mjs";
 import { loadIdentityRuntimeConfig, proxyIdentityRequest } from "./identity-service.mjs";
 import { IdentityOwnerBootstrap, renderIdentityOwnerBootstrapPage } from "./identity-owner-bootstrap.mjs";
+import { loadWorkbenchSsoConfig, WorkbenchSso } from "./workbench-sso.mjs";
+import { handleWorkbenchSso } from "./workbench-sso-http.mjs";
 import { renderConsolePage } from "./render.mjs";
 import { consoleWebRoutes, mediaWorkbenchRedirect } from "./routes.mjs";
 import { GovernedRunManager } from "./governed-run-manager.mjs";
@@ -182,6 +187,8 @@ setInterval(() => autonomousPortfolio.tick().catch((error) => console.error("por
 const identityRuntime = await loadIdentityRuntimeConfig();
 const identityOwnerBootstrap = identityRuntime ? new IdentityOwnerBootstrap({ upstreamOrigin: identityRuntime.upstreamOrigin }) : null;
 const mcpOauthEnabled = identityRuntime?.authMode === "oauth";
+const workbenchSsoConfig = await loadWorkbenchSsoConfig();
+const workbenchSso = workbenchSsoConfig ? new WorkbenchSso({ config: workbenchSsoConfig, dataRoot: accessDataRoot }) : null;
 let studioMcpHandler = null;
 if (mcpOauthEnabled) {
   const verifier = new StudioOAuthVerifier({
@@ -357,6 +364,18 @@ const server = createServer(async (request, response) => {
       if(pathname.startsWith("/api/"))sendJson(response,403,{status:"PASSWORD_CHANGE_REQUIRED",reason:"请先在账户与安全中修改初始密码。"});
       else {response.writeHead(303,{location:"/account"});response.end();}return;
     }
+    if (await handleWorkbenchSso({
+      request, response, pathname, url, sso: workbenchSso, accessBundle, accessContext, parseCookies,
+      secure: secureCookies(request), sendJson, readJsonBody, requireSameOrigin,
+      landing: (context) => sessionLanding(context, mediaWorkbench.projectIds),
+      sessionCookie: (token) => sessionCookie(token, accessBundle.policy.session_ttl_hours, secureCookies(request)),
+      sessionActive: (sessionId, userId) => isLocalSessionActive(accessBundle, sessionId, userId),
+      createSession: async (userId, metadata) => {
+        const context = resolveUserProfile(accessBundle, userId);
+        const created = await createLocalSession(accessBundle, context, metadata);
+        return { token: created.token, context };
+      }
+    })) return;
     const isAuthRoute = pathname === "/api/access/login" || pathname === "/api/access/register" || pathname === "/api/access/logout" || pathname === "/api/access/session";
     const actionRunMatch = pathname.match(/^\/api\/actions\/([^/]+)$/);
     const actionCancelMatch = pathname.match(/^\/api\/actions\/([^/]+)\/cancel$/);
@@ -1153,6 +1172,7 @@ const server = createServer(async (request, response) => {
       mediaProjectIds: mediaWorkbench.projectIds.filter(p => (accessContext.project_allowlist ?? []).some(x => x === "*" || x === p)),
       activeProjectId: requestedProject || undefined,
       releaseSha: runningRelease.sha,
+      workbenchSso: workbenchSso ? { label: workbenchSso.config.label } : null,
       accessContext
     });
     response.writeHead(200, {

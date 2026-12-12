@@ -826,7 +826,7 @@ export async function createLocalSession(bundle, context, metadata = {}) {
     workspace_id: context.workspace_id,
     user_id: context.user.user_id,
     auth_version: context.user.auth_version ?? 0,
-    auth_source: bundle.policy.auth_mode,
+    auth_source: metadata.auth_source === "workbench_oidc" ? "workbench_oidc" : bundle.policy.auth_mode,
     created_at: now.toISOString(),
     expires_at: expiresAt.toISOString(),
     last_seen_at: now.toISOString(),
@@ -872,6 +872,14 @@ export async function renewLocalSession(bundle, token) {
       result: { max_age_seconds: Math.floor((expiresAt - now) / 1000) }
     };
   });
+}
+
+// True while the session is unexpired, not revoked and still matches the user's current sign-in version.
+export async function isLocalSessionActive(bundle, sessionId, userId) {
+  const session = (await readSessionStore(bundle)).find((item) => item.session_id === sessionId) ?? null;
+  if (!session || session.user_id !== userId) return false;
+  const user = bundle.indexes.usersById.get(userId) ?? null;
+  return Boolean(user) && (session.auth_version ?? 0) === (user.auth_version ?? 0);
 }
 
 export async function resolveSessionContext(bundle, options = {}) {
