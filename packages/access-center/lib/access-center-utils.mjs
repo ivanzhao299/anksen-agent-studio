@@ -826,7 +826,7 @@ export async function createLocalSession(bundle, context, metadata = {}) {
     workspace_id: context.workspace_id,
     user_id: context.user.user_id,
     auth_version: context.user.auth_version ?? 0,
-    auth_source: bundle.policy.auth_mode,
+    auth_source: metadata.auth_source === "workbench_oidc" ? "workbench_oidc" : bundle.policy.auth_mode,
     created_at: now.toISOString(),
     expires_at: expiresAt.toISOString(),
     last_seen_at: now.toISOString(),
